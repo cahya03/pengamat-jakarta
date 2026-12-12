@@ -1,0 +1,77 @@
+{% for item in items %}
+<tr>
+  <td>{{ item.no }}</td>
+  <td style="white-space:nowrap;">
+    <div>{{ item.tanggal }}</div>
+    {% match item.waktu_kejadian %}
+      {% when Some with (w) %}
+      <div style="font-size:11px;color:#64748b;">{{ w }}</div>
+      {% when None %}{% endmatch %}
+  </td>
+  <td>
+    <div>{{ item.kabupaten_kota }}</div>
+    {% match item.lokasi_detail %}
+      {% when Some with (lok) %}
+      <div style="font-size:11px;color:#475569;">{{ lok }}</div>
+      {% when None %}{% endmatch %}
+  </td>
+  <td><span class="badge badge-muted">{{ item.kategori_kode }}</span> {{ item.kategori }}</td>
+  <td><span class="badge badge-muted">{{ item.topik }}</span></td>
+  <td><strong>{{ item.sub_kategori_kode }}</strong> — {{ item.sub_kategori }}</td>
+  <td>
+    <div style="font-weight:600;">{{ item.isu_utama }}</div>
+    {% match item.jumlah_peserta %}
+      {% when Some with (jml) %}
+      <span class="badge badge-muted" style="font-size:11px;margin-top:2px;">{{ jml }} orang</span>
+      {% when None %}{% endmatch %}
+    {% match item.ringkasan %}
+      {% when Some with (r) %}
+      <div style="color:#475569;font-size:12px;margin-top:2px;">{{ r }}</div>
+      {% when None %}{% endmatch %}
+  </td>
+  <td>
+    {% for og in item.organisasi %}
+      <span class="badge badge-muted" style="margin:1px;">{{ og }}</span>
+    {% endfor %}
+  </td>
+  <td>
+    {% for tk in item.tokoh %}
+      <span class="badge badge-muted" style="margin:1px;">{{ tk }}</span>
+    {% endfor %}
+  </td>
+  <td>
+    {% match item.sumber %}
+      {% when Some with (s) %}{{ s }}{% when None %}-{% endmatch %}
+  </td>
+  <td style="white-space:nowrap;">
+    <button type="button" class="btn btn-sm btn-outline" onclick="window.salinFormatWaIsu({{ item.no }})">Salin WA</button>
+    {% if can_edit_isu %}
+    <button type="button" class="btn btn-sm btn-outline" onclick="window.bukaEditIsu({{ item.no }})">Ubah</button>
+    <button type="button" class="btn btn-sm btn-danger" onclick="window.hapusIsu({{ item.no }})">Hapus</button>
+    {% endif %}
+  </td>
+</tr>
+{% endfor %}
+
+{% if items.is_empty() %}
+<tr>
+  <td colspan="11" style="text-align:center;color:#64748b;padding:1.5rem;">
+    Tidak ada data isu yang cocok dengan filter saat ini.
+  </td>
+</tr>
+{% endif %}
+
+{% if has_more %}
+<tr id="keyset-more-row">
+  <td colspan="11" style="text-align:center;padding:0.85rem;">
+    <button
+      type="button"
+      class="btn btn-outline"
+      hx-get="/isu/tabel?{{ next_query }}"
+      hx-target="#keyset-more-row"
+      hx-swap="outerHTML">
+      Muat Baris Berikutnya &darr;
+    </button>
+  </td>
+</tr>
+{% endif %}

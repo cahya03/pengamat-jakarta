@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Masuk — PENGAMAT-JAKARTA</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body style="display:flex;min-height:100vh;align-items:center;justify-content:center;padding:1rem;">
+  <div class="card" style="max-width:420px;width:100%;padding:1.75rem;">
+    <h1 style="margin:0 0 0.25rem 0;font-size:1.35rem;">PENGAMAT-JAKARTA</h1>
+    <p style="margin:0 0 1.25rem 0;color:#475569;font-size:13px;">
+      Sistem Informasi Pemantauan Isu Strategis &amp; Peringatan Dini Jadetabek
+    </p>
+
+    <div id="login-err" style="display:none;background:#fef2f2;color:#b91c1c;border:1px solid #ef4444;padding:0.6rem;border-radius:6px;margin-bottom:1rem;font-size:13px;"></div>
+
+    <form id="login-form" style="display:flex;flex-direction:column;gap:0.85rem;">
+      <div class="form-group">
+        <label for="email">Email Akun Supabase</label>
+        <input id="email" name="email" type="email" required autocomplete="username" placeholder="nama@instansi.go.id">
+      </div>
+      <div class="form-group">
+        <label for="password">Kata Sandi</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••">
+      </div>
+      <button type="submit" id="login-btn" class="btn btn-primary" style="justify-content:center;margin-top:0.35rem;">
+        Masuk ke Sistem
+      </button>
+    </form>
+  </div>
+
+  <script>
+    document.getElementById("login-form").addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var errEl = document.getElementById("login-err");
+      var btn = document.getElementById("login-btn");
+      errEl.style.display = "none";
+      btn.disabled = true;
+      btn.textContent = "Memverifikasi...";
+      try {
+        var resp = await fetch("/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: document.getElementById("email").value,
+            password: document.getElementById("password").value
+          })
+        });
+        var data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || "Gagal masuk");
+        }
+        window.location.href = "/";
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = "block";
+        btn.disabled = false;
+        btn.textContent = "Masuk ke Sistem";
+      }
+    });
+  </script>
+</body>
+</html>

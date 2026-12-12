@@ -1,0 +1,329 @@
+{% extends "layout.html" %}
+
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="dashboardPage()" x-init="init()">
+  <div class="page-header">
+    <div>
+      <h1>Dashboard Pemantauan Isu Strategis Jadetabek</h1>
+      <div style="color:#475569;font-size:13px;">Visualisasi real-time berbasis agregasi harian &amp; kategori dinamis</div>
+    </div>
+    <div style="display:flex;gap:0.5rem;">
+      <a href="/peringatan/ringkasan-harian" class="btn btn-outline">Ringkasan Eksekutif (Cetak/PDF)</a>
+      <button type="button" class="btn btn-primary" @click="muatData()">Segarkan</button>
+    </div>
+  </div>
+
+  <!-- Filter Global -->
+  <div class="card">
+    <div class="filter-bar">
+      <div class="form-group">
+        <label>Dari Tanggal</label>
+        <input type="date" x-model="filter.dari" @change="muatData()">
+      </div>
+      <div class="form-group">
+        <label>Sampai Tanggal</label>
+        <input type="date" x-model="filter.sampai" @change="muatData()">
+      </div>
+      <div class="form-group">
+        <label>Interval Tren</label>
+        <select x-model="filter.interval" @change="muatData()">
+          <option value="harian">Harian</option>
+          <option value="mingguan">Mingguan</option>
+          <option value="bulanan">Bulanan</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Kabupaten/Kota</label>
+        <select x-model="filter.wilayah_id" @change="muatData()">
+          <option value="">Semua Wilayah Jadetabek (12)</option>
+          {% for w in wilayah_list %}
+          <option value="{{ w.id }}">{{ w.nama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Bidang</label>
+        <select x-model="filter.kategori_id" @change="muatData()">
+          <option value="">Semua Bidang Aktif</option>
+          {% for k in kategori_list %}
+          <option value="{{ k.id }}">{{ k.kode }} — {{ k.nama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- Kartu KPI -->
+  <div class="grid-4">
+    <div class="card">
+      <div class="kpi-sub">TOTAL ISU TERCATAT</div>
+      <div class="kpi-value" x-text="kpi.total_isu.toLocaleString('id-ID')">0</div>
+      <div class="kpi-sub">Mengikuti filter wilayah &amp; kategori</div>
+    </div>
+    <div class="card">
+      <div class="kpi-sub">ISU 7 HARI TERAKHIR</div>
+      <div class="kpi-value" x-text="kpi.isu_7_hari_terakhir.toLocaleString('id-ID')">0</div>
+      <div class="kpi-sub" x-text="labelKenaikan()"></div>
+    </div>
+    <div class="card">
+      <div class="kpi-sub">7 HARI SEBELUMNYA</div>
+      <div class="kpi-value" x-text="kpi.isu_7_hari_sebelumnya.toLocaleString('id-ID')">0</div>
+      <div class="kpi-sub">Pembanding baseline mingguan</div>
+    </div>
+    <div class="card">
+      <div class="kpi-sub">PERINGATAN DINI AKTIF</div>
+      <div class="kpi-value" style="color:#b91c1c;" x-text="kpi.peringatan_aktif.toLocaleString('id-ID')">0</div>
+      <div class="kpi-sub"><a href="/peringatan">Buka Pusat Peringatan &rarr;</a></div>
+    </div>
+  </div>
+
+  <!-- Baris Grafik 1: Tren & Perbandingan Bidang -->
+  <div class="grid-2">
+    <div class="card">
+      <h2 class="card-title">Tren Dinamika Isu per Bidang</h2>
+      <div id="chart-tren" style="height:320px;"></div>
+    </div>
+    <div class="card">
+      <h2 class="card-title">Perbandingan Volume Bidang</h2>
+      <div id="chart-kategori" style="height:320px;"></div>
+    </div>
+  </div>
+
+  <!-- Baris Grafik 2: Peta Leaflet & Top Sub Topik -->
+  <div class="grid-2">
+    <div class="card">
+      <h2 class="card-title">Peta Sebaran Isu Kabupaten/Kota Jadetabek</h2>
+      <div id="map-jadetabek" style="height:360px;border-radius:8px;z-index:1;"></div>
+    </div>
+    <div class="card">
+      <h2 class="card-title">Top-10 Sub Topik</h2>
+      <div id="chart-top-sub" style="height:360px;"></div>
+    </div>
+  </div>
+
+  <!-- Baris Grafik 3: Matriks Heatmap Wilayah x Bidang -->
+  <div class="card">
+    <h2 class="card-title">Matriks Heatmap Wilayah &times; Bidang</h2>
+    <div id="chart-matriks" style="height:380px;"></div>
+  </div>
+
+  <!-- Baris 4: Top Organisasi, Top Tokoh & Kata Kunci Populer -->
+  <div class="grid-2">
+    <div class="card">
+      <h2 class="card-title">Top Organisasi Terpantau</h2>
+      <table>
+        <thead><tr><th>Organisasi</th><th>Jumlah Isu</th></tr></thead>
+        <tbody>
+          <template x-for="o in topOrganisasi" :key="o.label">
+            <tr>
+              <td><a :href="'/isu?organisasi=' + encodeURIComponent(o.label)" x-text="o.label"></a></td>
+              <td x-text="o.jumlah"></td>
+            </tr>
+          </template>
+          <tr x-show="topOrganisasi.length === 0"><td colspan="2" style="color:#64748b;">Belum ada data organisasi pada periode ini</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2 class="card-title">Top Tokoh Terpantau</h2>
+      <table>
+        <thead><tr><th>Tokoh</th><th>Jumlah Isu</th></tr></thead>
+        <tbody>
+          <template x-for="t in topTokoh" :key="t.label">
+            <tr>
+              <td><a :href="'/isu?tokoh=' + encodeURIComponent(t.label)" x-text="t.label"></a></td>
+              <td x-text="t.jumlah"></td>
+            </tr>
+          </template>
+          <tr x-show="topTokoh.length === 0"><td colspan="2" style="color:#64748b;">Belum ada data tokoh pada periode ini</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">Kata Kunci Populer</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+      <template x-for="kw in kataKunci" :key="kw.label">
+        <a :href="'/isu?q=' + encodeURIComponent(kw.label)" class="badge badge-muted" style="font-size:12.5px;padding:5px 10px;">
+          <span x-text="kw.label"></span> (<span x-text="kw.jumlah"></span>)
+        </a>
+      </template>
+      <span x-show="kataKunci.length === 0" style="color:#64748b;">Belum ada kata kunci populer pada periode ini</span>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function dashboardPage() {
+  var mapInstance = null;
+  var markerLayer = null;
+  var chTren = null, chKat = null, chSub = null, chMat = null;
+
+  return {
+    filter: {
+      dari: "{{ default_dari }}",
+      sampai: "{{ default_sampai }}",
+      interval: "harian",
+      wilayah_id: "",
+      kategori_id: ""
+    },
+    kpi: { total_isu: 0, isu_7_hari_terakhir: 0, isu_7_hari_sebelumnya: 0, peringatan_aktif: 0 },
+    topTokoh: [],
+    topOrganisasi: [],
+    kataKunci: [],
+
+    labelKenaikan() {
+      var prev = this.kpi.isu_7_hari_sebelumnya;
+      var cur = this.kpi.isu_7_hari_terakhir;
+      if (prev === 0) return cur > 0 ? "Naik dari 0 pada minggu lalu" : "Stabil";
+      var pct = (((cur - prev) / prev) * 100).toFixed(1);
+      return (cur >= prev ? "+" : "") + pct + "% dibanding 7 hari sebelumnya";
+    },
+
+    init() {
+      mapInstance = L.map("map-jadetabek").setView([-6.23, 106.83], 10);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 18,
+        attribution: "&copy; OpenStreetMap"
+      }).addTo(mapInstance);
+      markerLayer = L.layerGroup().addTo(mapInstance);
+
+      chTren = echarts.init(document.getElementById("chart-tren"));
+      chKat = echarts.init(document.getElementById("chart-kategori"));
+      chSub = echarts.init(document.getElementById("chart-top-sub"));
+      chMat = echarts.init(document.getElementById("chart-matriks"));
+
+      window.addEventListener("resize", function () {
+        chTren && chTren.resize();
+        chKat && chKat.resize();
+        chSub && chSub.resize();
+        chMat && chMat.resize();
+      });
+
+      this.muatData();
+    },
+
+    async muatData() {
+      var params = new URLSearchParams();
+      if (this.filter.dari) params.set("dari", this.filter.dari);
+      if (this.filter.sampai) params.set("sampai", this.filter.sampai);
+      if (this.filter.interval) params.set("interval", this.filter.interval);
+      if (this.filter.wilayah_id) params.set("wilayah_id", this.filter.wilayah_id);
+      if (this.filter.kategori_id) params.set("kategori_id", this.filter.kategori_id);
+
+      try {
+        var data = await window.apiFetch("/api/dashboard/analytics?" + params.toString());
+        this.kpi = data.ringkasan;
+        this.topTokoh = data.top_tokoh || [];
+        this.topOrganisasi = data.top_organisasi || [];
+        this.kataKunci = data.kata_kunci_populer || [];
+        this.renderCharts(data);
+        this.renderMap(data.peta_wilayah || []);
+      } catch (e) {
+        window.showToast(e.message);
+      }
+    },
+
+    renderCharts(data) {
+      // 1. Tren per kategori
+      var periodes = Array.from(new Set((data.tren_kategori || []).map(x => x.periode))).sort();
+      var katMap = {};
+      (data.tren_kategori || []).forEach(function (r) {
+        var label = r.kategori_kode + " - " + r.kategori_nama;
+        if (!katMap[label]) katMap[label] = {};
+        katMap[label][r.periode] = r.jumlah;
+      });
+      var seriesTren = Object.keys(katMap).map(function (label) {
+        return {
+          name: label,
+          type: "line",
+          smooth: true,
+          data: periodes.map(p => katMap[label][p] || 0)
+        };
+      });
+      chTren.setOption({
+        tooltip: { trigger: "axis" },
+        legend: { top: 0 },
+        grid: { top: 40, left: 45, right: 20, bottom: 30 },
+        xAxis: { type: "category", data: periodes },
+        yAxis: { type: "value" },
+        series: seriesTren
+      }, true);
+
+      // 2. Perbandingan kategori
+      var katItems = data.perbandingan_kategori || [];
+      chKat.setOption({
+        tooltip: { trigger: "item" },
+        xAxis: { type: "category", data: katItems.map(k => k.kode + "\n" + k.nama), axisLabel: { interval: 0, fontSize: 11 } },
+        yAxis: { type: "value" },
+        grid: { top: 20, left: 45, right: 20, bottom: 45 },
+        series: [{ type: "bar", data: katItems.map(k => k.jumlah), itemStyle: { color: "#1d4ed8" } }]
+      }, true);
+
+      // 3. Top-10 sub-kategori
+      var subItems = (data.top_sub_kategori || []).slice().reverse();
+      chSub.setOption({
+        tooltip: { trigger: "axis" },
+        grid: { top: 15, left: 160, right: 25, bottom: 25 },
+        xAxis: { type: "value" },
+        yAxis: {
+          type: "category",
+          data: subItems.map(s => s.kode + " - " + (s.nama.length > 20 ? s.nama.slice(0, 20) + "…" : s.nama))
+        },
+        series: [{ type: "bar", data: subItems.map(s => s.jumlah), itemStyle: { color: "#0f766e" } }]
+      }, true);
+
+      // 4. Matriks Wilayah x Kategori
+      var mat = data.matriks_wilayah_kategori || [];
+      var wils = Array.from(new Set(mat.map(m => m.wilayah_nama)));
+      var kats = Array.from(new Set(mat.map(m => m.kategori_kode + " - " + m.kategori_nama)));
+      var maxVal = 1;
+      var heatData = mat.map(function (m) {
+        var wi = wils.indexOf(m.wilayah_nama);
+        var ki = kats.indexOf(m.kategori_kode + " - " + m.kategori_nama);
+        if (m.jumlah > maxVal) maxVal = m.jumlah;
+        return [wi, ki, m.jumlah];
+      });
+      chMat.setOption({
+        tooltip: { position: "top" },
+        grid: { top: 20, left: 140, right: 30, bottom: 70 },
+        xAxis: { type: "category", data: wils, axisLabel: { rotate: 25, interval: 0 } },
+        yAxis: { type: "category", data: kats },
+        visualMap: { min: 0, max: maxVal, calculable: true, orient: "horizontal", left: "center", bottom: 0 },
+        series: [{ type: "heatmap", data: heatData, label: { show: true } }]
+      }, true);
+    },
+
+    renderMap(peta) {
+      markerLayer.clearLayers();
+      var maxJml = Math.max(1, ...peta.map(p => p.jumlah));
+      peta.forEach(function (w) {
+        var ratio = w.jumlah / maxJml;
+        var color = ratio > 0.7 ? "#dc2626" : (ratio > 0.35 ? "#ea580c" : "#1d4ed8");
+        var radius = 10 + Math.round(ratio * 22);
+        var circle = L.circleMarker([w.lat, w.lng], {
+          radius: radius,
+          color: color,
+          fillColor: color,
+          fillOpacity: 0.55,
+          weight: 2
+        });
+        circle.bindPopup(
+          "<strong>" + w.nama + "</strong><br>Jumlah Isu: <b>" + w.jumlah.toLocaleString("id-ID") +
+          "</b><br><a href='/isu?wilayah_id=" + w.wilayah_id + "'>Lihat Daftar Isu &rarr;</a>"
+        );
+        circle.addTo(markerLayer);
+      });
+    }
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,341 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div x-data="importPage()" x-init="muatRiwayat()">
+  <div class="page-header">
+    <div>
+      <h1>Bulk Import Data Isu (Excel / CSV)</h1>
+      <div style="color:#475569;font-size:13px;">Mendukung .xlsx, .xls, dan .csv hingga {{ max_upload_mb }} MB (untuk &gt;50.000 baris disarankan format .csv agar hemat memori)</div>
+    </div>
+    <a href="/api/import/template" class="btn btn-primary">Unduh Template Resmi (.xlsx)</a>
+  </div>
+
+  <!-- Langkah 1: Upload Berkas -->
+  <div class="card">
+    <h2 class="card-title">1. Unggah Berkas Data Isu</h2>
+    <form @submit.prevent="unggahBerkas()" class="filter-bar">
+      <div class="form-group">
+        <label>Pilih Berkas (.xlsx / .xls / .csv)</label>
+        <input type="file" id="import-file-input" accept=".xlsx,.xls,.csv" required>
+      </div>
+      <div class="form-group">
+        <label>Nama Sheet (opsional, kosongkan untuk otomatis/semua)</label>
+        <input type="text" x-model="sheetPilihan" placeholder="DATA">
+      </div>
+      <button type="submit" class="btn btn-primary" :disabled="sedangProses">
+        <span x-text="sedangProses ? 'Memproses...' : 'Unggah & Validasi'"></span>
+      </button>
+    </form>
+
+    <div x-cloak x-show="progressPct > 0" style="margin-top:0.85rem;">
+      <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+        <span x-text="progressLabel"></span>
+        <span x-text="progressPct + '%'"></span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" :style="'width:' + progressPct + '%'"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Langkah 2: Pemetaan Kolom Manual (hanya bila NEEDS_MAPPING) -->
+  <div x-cloak x-show="step === 'mapping'" class="card">
+    <h2 class="card-title">2. Pemetaan Kolom Manual</h2>
+    <p style="font-size:13px;color:#475569;">Header berkas tidak standar. Petakan kolom berkas ke kolom sistem:</p>
+    <div class="grid-4">
+      <div class="form-group">
+        <label>Kolom TANGGAL *</label>
+        <select x-model="mapping.tanggal">
+          <template x-for="(h, idx) in detectedHeaders" :key="idx">
+            <option :value="idx" x-text="idx + ': ' + h"></option>
+          </template>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Kolom KABUPATEN/KOTA *</label>
+        <select x-model="mapping.kabupaten_kota">
+          <template x-for="(h, idx) in detectedHeaders" :key="idx">
+            <option :value="idx" x-text="idx + ': ' + h"></option>
+          </template>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Kolom SUB_TOPIK *</label>
+        <select x-model="mapping.sub_kategori">
+          <template x-for="(h, idx) in detectedHeaders" :key="idx">
+            <option :value="idx" x-text="idx + ': ' + h"></option>
+          </template>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Kolom ISU_UTAMA *</label>
+        <select x-model="mapping.isu_utama">
+          <template x-for="(h, idx) in detectedHeaders" :key="idx">
+            <option :value="idx" x-text="idx + ': ' + h"></option>
+          </template>
+        </select>
+      </div>
+    </div>
+    <button type="button" class="btn btn-primary" @click="kirimMapping()">Terapkan Pemetaan &amp; Validasi</button>
+  </div>
+
+  <!-- Langkah 3: Preview & Konfirmasi -->
+  <div x-cloak x-show="step === 'preview' && preview" class="card">
+    <h2 class="card-title">3. Preview Validasi &amp; Konfirmasi Import</h2>
+    <div x-show="peringatanFileSama" class="badge badge-WASPADA" style="padding:0.5rem 0.75rem;margin-bottom:0.75rem;display:block;" x-text="peringatanFileSama"></div>
+
+    <div class="grid-4">
+      <div class="card"><div class="kpi-sub">TOTAL BARIS</div><div class="kpi-value" x-text="preview?.total_baris || 0"></div></div>
+      <div class="card"><div class="kpi-sub">BARIS VALID</div><div class="kpi-value" style="color:#15803d;" x-text="preview?.valid_count || 0"></div></div>
+      <div class="card"><div class="kpi-sub">BARIS ERROR</div><div class="kpi-value" style="color:#b91c1c;" x-text="preview?.error_count || 0"></div></div>
+      <div class="card"><div class="kpi-sub">TERDETEKSI DUPLIKAT</div><div class="kpi-value" style="color:#c2410c;" x-text="preview?.duplikat_count || 0"></div></div>
+    </div>
+
+    <div class="filter-bar" style="margin-bottom:1rem;">
+      <div class="form-group">
+        <label>Perlakuan Baris Duplikat</label>
+        <select x-model="konf.mode_duplikat">
+          <option value="lewati">Lewati baris duplikat</option>
+          <option value="timpa">Timpa data lama</option>
+          <option value="tetap_masukkan">Tetap masukkan</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Perlakuan Baris Error</label>
+        <select x-model="konf.mode_error">
+          <option value="impor_valid">Hanya impor baris valid</option>
+          <option value="batalkan_semua">Batalkan seluruh impor jika ada error</option>
+        </select>
+      </div>
+      <button type="button" class="btn btn-primary" :disabled="sedangProses" @click="konfirmasiImport()">
+        Konfirmasi &amp; Impor Sekarang
+      </button>
+      <a x-show="(preview?.error_count || 0) > 0" :href="'/api/import/' + batchId + '/error-report'" class="btn btn-outline">
+        Unduh Laporan Error (.xlsx)
+      </a>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <h3 style="font-size:13px;">Contoh Baris Valid (maks 50)</h3>
+        <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
+          <table>
+            <thead><tr><th>Baris</th><th>Tanggal</th><th>Wilayah</th><th>Sub</th><th>Isu Utama</th></tr></thead>
+            <tbody>
+              <template x-for="v in (preview?.sampel_valid || [])" :key="v.row_num">
+                <tr>
+                  <td x-text="v.row_num"></td>
+                  <td x-text="v.tanggal"></td>
+                  <td x-text="v.kabupaten_kota"></td>
+                  <td x-text="v.sub_kategori_kode"></td>
+                  <td x-text="v.isu_utama"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3 style="font-size:13px;">Daftar Error per Baris &amp; Kolom</h3>
+        <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
+          <table>
+            <thead><tr><th>Baris</th><th>Alasan Error</th></tr></thead>
+            <tbody>
+              <template x-for="er in (preview?.daftar_error || [])" :key="er.row_num">
+                <tr>
+                  <td x-text="er.row_num"></td>
+                  <td style="color:#b91c1c;" x-text="er.error_msg"></td>
+                </tr>
+              </template>
+              <tr x-show="(preview?.daftar_error || []).length === 0">
+                <td colspan="2" style="color:#15803d;">Tidak ada baris error!</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Riwayat Import & Rollback -->
+  <div class="card">
+    <h2 class="card-title">Riwayat Import Batch</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Waktu</th>
+            <th>Nama Berkas</th>
+            <th>Tipe</th>
+            <th>Total</th>
+            <th>Masuk</th>
+            <th>Error</th>
+            <th>Duplikat</th>
+            <th>Status</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="b in riwayat" :key="b.id">
+            <tr>
+              <td x-text="new Date(b.created_at).toLocaleString('id-ID')"></td>
+              <td x-text="b.nama_file"></td>
+              <td x-text="b.tipe"></td>
+              <td x-text="b.total_baris"></td>
+              <td x-text="b.inserted_count"></td>
+              <td x-text="b.error_count"></td>
+              <td x-text="b.duplikat_count"></td>
+              <td><span class="badge badge-muted" x-text="b.status"></span></td>
+              <td style="display:flex;gap:0.35rem;">
+                <a x-show="b.tipe === 'isu' && b.error_count > 0" :href="'/api/import/' + b.id + '/error-report'" class="btn btn-sm btn-outline">Error .xlsx</a>
+                {% if is_admin %}
+                <button
+                  type="button"
+                  x-show="b.tipe === 'isu' && (b.status === 'COMPLETED' || b.status === 'COMPLETED_WITH_ERRORS')"
+                  class="btn btn-sm btn-danger"
+                  @click="rollbackBatch(b.id)">
+                  Rollback
+                </button>
+                {% endif %}
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function importPage() {
+  return {
+    sheetPilihan: "",
+    sedangProses: false,
+    progressPct: 0,
+    progressLabel: "",
+    step: "upload",
+    batchId: null,
+    peringatanFileSama: null,
+    detectedHeaders: [],
+    mapping: { tanggal: 0, kabupaten_kota: 1, sub_kategori: 2, isu_utama: 3 },
+    preview: null,
+    konf: { mode_duplikat: "lewati", mode_error: "impor_valid" },
+    riwayat: [],
+
+    async muatRiwayat() {
+      try {
+        this.riwayat = await window.apiFetch("/api/import/riwayat");
+      } catch (e) {
+        window.showToast(e.message);
+      }
+    },
+
+    pantauSse(batchId) {
+      var self = this;
+      if (typeof EventSource === "undefined") return;
+      var es = new EventSource("/api/import/" + batchId + "/progress");
+      es.addEventListener("progress", function (ev) {
+        try {
+          var p = JSON.parse(ev.data);
+          if (p.total_baris > 0 && p.status === "IMPORTING") {
+            self.progressPct = Math.min(99, Math.round((p.inserted_count / Math.max(1, p.valid_count)) * 100));
+            self.progressLabel = "Mengimpor: " + p.inserted_count + " / " + p.valid_count + " baris";
+          }
+          if (p.selesai) {
+            self.progressPct = 100;
+            es.close();
+          }
+        } catch (_) {}
+      });
+      es.onerror = function () { es.close(); };
+    },
+
+    async unggahBerkas() {
+      var fileEl = document.getElementById("import-file-input");
+      if (!fileEl.files.length) return;
+      var fd = new FormData();
+      fd.append("file", fileEl.files[0]);
+      if (this.sheetPilihan) fd.append("sheet", this.sheetPilihan);
+
+      this.sedangProses = true;
+      this.progressPct = 35;
+      this.progressLabel = "Mengunggah & memvalidasi berkas...";
+      try {
+        var res = await window.apiFetch("/api/import/upload", { method: "POST", body: fd });
+        this.batchId = res.batch_id;
+        this.peringatanFileSama = res.peringatan_file_sama;
+        if (res.status === "NEEDS_MAPPING") {
+          this.detectedHeaders = res.detected_headers || [];
+          this.step = "mapping";
+          this.progressPct = 0;
+        } else {
+          this.preview = await window.apiFetch("/api/import/" + this.batchId + "/preview");
+          this.step = "preview";
+          this.progressPct = 100;
+          this.progressLabel = "Validasi selesai";
+        }
+        this.muatRiwayat();
+      } catch (e) {
+        this.progressPct = 0;
+        window.showToast(e.message);
+      } finally {
+        this.sedangProses = false;
+      }
+    },
+
+    async kirimMapping() {
+      this.sedangProses = true;
+      try {
+        var payload = {
+          tanggal: Number(this.mapping.tanggal),
+          kabupaten_kota: Number(this.mapping.kabupaten_kota),
+          sub_kategori: Number(this.mapping.sub_kategori),
+          isu_utama: Number(this.mapping.isu_utama)
+        };
+        await window.apiFetch("/api/import/" + this.batchId + "/mapping", { method: "POST", json: payload });
+        this.preview = await window.apiFetch("/api/import/" + this.batchId + "/preview");
+        this.step = "preview";
+      } catch (e) {
+        window.showToast(e.message);
+      } finally {
+        this.sedangProses = false;
+      }
+    },
+
+    async konfirmasiImport() {
+      this.sedangProses = true;
+      this.progressPct = 20;
+      this.progressLabel = "Menyimpan batch ke tabel isu...";
+      this.pantauSse(this.batchId);
+      try {
+        var res = await window.apiFetch("/api/import/" + this.batchId + "/konfirmasi", {
+          method: "POST",
+          json: this.konf
+        });
+        window.showToast("Import selesai: " + res.inserted_count + " baris masuk (" + res.status + ")");
+        this.step = "upload";
+        this.preview = null;
+        this.muatRiwayat();
+      } catch (e) {
+        window.showToast(e.message);
+      } finally {
+        this.sedangProses = false;
+      }
+    },
+
+    async rollbackBatch(id) {
+      if (!confirm("Rollback (soft-delete) seluruh data isu dari batch ini?")) return;
+      try {
+        var res = await window.apiFetch("/api/import/" + id + "/rollback", { method: "POST" });
+        window.showToast("Rollback berhasil: " + res.soft_deleted + " baris dinonaktifkan");
+        this.muatRiwayat();
+      } catch (e) {
+        window.showToast(e.message);
+      }
+    }
+  };
+}
+</script>
+{% endblock %}

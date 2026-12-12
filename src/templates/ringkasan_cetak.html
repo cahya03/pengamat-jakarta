@@ -1,0 +1,129 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div class="page-header no-print">
+  <h1>Ringkasan Eksekutif Harian — Siap Cetak / PDF</h1>
+  <div style="display:flex;gap:0.5rem;">
+    <a href="/peringatan" class="btn btn-outline">&larr; Kembali ke Pusat Peringatan</a>
+    <button type="button" class="btn btn-outline" onclick="salinRingkasanEksekutifWa()">Salin Ringkasan ke WhatsApp</button>
+    <button type="button" class="btn btn-primary" onclick="window.print()">Cetak / Simpan sebagai PDF</button>
+  </div>
+</div>
+
+<div class="card">
+  <div style="border-bottom:2px solid #0f172a;padding-bottom:0.75rem;margin-bottom:1rem;display:flex;justify-content:space-between;">
+    <div>
+      <h2 style="margin:0;font-size:1.25rem;">PENGAMAT-JAKARTA — LAPORAN RINGKASAN EKSEKUTIF HARIAN</h2>
+      <div style="color:#475569;font-size:13px;">Cakupan Pemantauan Strategis Wilayah Jadetabek (12 Kabupaten/Kota)</div>
+    </div>
+    <div style="text-align:right;">
+      <div><strong>Tanggal Laporan:</strong> {{ ringkasan.tanggal }}</div>
+      <div style="font-size:12px;color:#475569;">Dicetak oleh: {{ user_nama }} ({{ user_role }})</div>
+    </div>
+  </div>
+
+  <div class="grid-4">
+    <div class="card">
+      <div class="kpi-sub">ISU HARI INI</div>
+      <div class="kpi-value">{{ ringkasan.total_isu_hari_ini }}</div>
+    </div>
+    <div class="card">
+      <div class="kpi-sub">ISU 7 HARI TERAKHIR</div>
+      <div class="kpi-value">{{ ringkasan.total_isu_7_hari }}</div>
+    </div>
+    <div class="card">
+      <div class="kpi-sub">STATUS AWAS / SIAGA</div>
+      <div class="kpi-value" style="color:#b91c1c;">{{ ringkasan.peringatan_aktif_awas }} / {{ ringkasan.peringatan_aktif_siaga }}</div>
+    </div>
+    <div class="card">
+      <div class="kpi-sub">STATUS WASPADA</div>
+      <div class="kpi-value" style="color:#a16207;">{{ ringkasan.peringatan_aktif_waspada }}</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div>
+      <h3 class="card-title">Top-5 Wilayah (7 Hari Terakhir)</h3>
+      <table>
+        <thead><tr><th>Kabupaten/Kota</th><th>Jumlah Isu</th></tr></thead>
+        <tbody>
+          {% for (nama, jml) in ringkasan.top_wilayah %}
+          <tr><td>{{ nama }}</td><td>{{ jml }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h3 class="card-title">Top-5 Sub Topik (7 Hari Terakhir)</h3>
+      <table>
+        <thead><tr><th>Kode</th><th>Sub Topik</th><th>Jumlah Isu</th></tr></thead>
+        <tbody>
+          {% for (kode, nama, jml) in ringkasan.top_sub_kategori %}
+          <tr><td><strong>{{ kode }}</strong></td><td>{{ nama }}</td><td>{{ jml }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h3 class="card-title" style="margin-top:1rem;">Daftar Peringatan Dini Utama</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Level &amp; Skor</th>
+        <th>Tanggal</th>
+        <th>Judul &amp; Penjelasan Analisis</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in ringkasan.daftar_peringatan_utama %}
+      <tr>
+        <td><span class="badge badge-{{ p.level }}">{{ p.level }} ({{ p.skor }})</span></td>
+        <td style="white-space:nowrap;">{{ p.tanggal }}</td>
+        <td>
+          <strong>{{ p.judul }}</strong>
+          <div style="font-size:12px;color:#334155;">{{ p.penjelasan }}</div>
+        </td>
+        <td>{{ p.status }}</td>
+      </tr>
+      {% endfor %}
+      {% if ringkasan.daftar_peringatan_utama.is_empty() %}
+      <tr><td colspan="4" style="text-align:center;color:#64748b;">Tidak ada peringatan dini pada periode ini.</td></tr>
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function salinRingkasanEksekutifWa() {
+  var lines = [
+    "*RINGKASAN EKSEKUTIF HARIAN PENGAMAT-JAKARTA*",
+    "Tanggal: {{ ringkasan.tanggal }}",
+    "Isu Hari Ini: {{ ringkasan.total_isu_hari_ini }} | 7 Hari Terakhir: {{ ringkasan.total_isu_7_hari }}",
+    "Status Peringatan: AWAS ({{ ringkasan.peringatan_aktif_awas }}) | SIAGA ({{ ringkasan.peringatan_aktif_siaga }}) | WASPADA ({{ ringkasan.peringatan_aktif_waspada }})",
+    "",
+    "*Top Wilayah (7 Hari):*"
+  ];
+  {% for (nama, jml) in ringkasan.top_wilayah %}
+  lines.push("- {{ nama }}: {{ jml }} isu");
+  {% endfor %}
+  lines.push("", "*Top Sub Topik (7 Hari):*");
+  {% for (kode, nama, jml) in ringkasan.top_sub_kategori %}
+  lines.push("- {{ kode }} ({{ nama }}): {{ jml }} isu");
+  {% endfor %}
+  lines.push("", "*Peringatan Dini Utama:*");
+  {% for p in ringkasan.daftar_peringatan_utama %}
+  lines.push("- [{{ p.level }} | Skor {{ p.skor }}] {{ p.judul }}");
+  {% endfor %}
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    window.showToast("Ringkasan eksekutif disalin ke clipboard untuk WhatsApp");
+  } catch (e) {
+    window.showToast("Gagal menyalin ke clipboard");
+  }
+}
+</script>
+{% endblock %}

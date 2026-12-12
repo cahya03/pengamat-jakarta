@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{{ page_title }} — PENGAMAT-JAKARTA</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <script defer src="https://unpkg.com/alpinejs@3.14.3/dist/cdn.min.js"></script>
+  {% block head_extra %}{% endblock %}
+</head>
+<body>
+  <nav class="navbar no-print">
+    <div style="display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap;">
+      <a href="/" class="nav-brand">PENGAMAT-JAKARTA</a>
+      <div class="nav-links">
+        <a href="/" class="{% if active_nav == "dashboard" %}active{% endif %}">Dashboard</a>
+        <a href="/isu" class="{% if active_nav == "isu" %}active{% endif %}">Data Isu</a>
+        {% if can_edit_isu %}
+        <a href="/import" class="{% if active_nav == "import" %}active{% endif %}">Import Data</a>
+        {% endif %}
+        <a href="/peringatan" class="{% if active_nav == "peringatan" %}active{% endif %}">Pusat Peringatan</a>
+        {% if is_admin %}
+        <a href="/admin/kategori" class="{% if active_nav == "kategori" %}active{% endif %}">Kelola Bidang &amp; Topik</a>
+        <a href="/admin/aturan" class="{% if active_nav == "aturan" %}active{% endif %}">Aturan &amp; Pengguna</a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="nav-user">
+      <span>{{ user_nama }}</span>
+      <span class="role-badge">{{ user_role }}</span>
+      <button type="button" class="btn btn-sm btn-outline" style="background:#1e293b;color:#fff;border-color:#475569;" onclick="logoutApp()">Keluar</button>
+    </div>
+  </nav>
+
+  <div id="sse-alert-banner" class="sse-banner no-print" style="display:none;">
+    <div>
+      <strong>PERINGATAN DINI BARU:</strong>
+      <span id="sse-alert-text"></span>
+    </div>
+    <div style="display:flex;gap:0.5rem;">
+      <a href="/peringatan" class="btn btn-sm btn-danger">Lihat Pusat Peringatan</a>
+      <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('sse-alert-banner').style.display='none'">Tutup</button>
+    </div>
+  </div>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <script src="/static/app.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

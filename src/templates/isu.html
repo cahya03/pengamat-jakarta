@@ -1,0 +1,718 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div x-data="isuPage()" x-init="init()">
+  <div class="page-header">
+    <div>
+      <h1>Data Isu Strategis Jadetabek</h1>
+      <div style="color:#475569;font-size:13px;">Pencarian cepat, keyset pagination, dan ekspor selalu mengikuti Bidang, Topik &amp; Sub Topik terbaru (`v_isu`)</div>
+    </div>
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+      <button type="button" class="btn btn-outline" @click="salinRekapWaFilter()">Salin Rekap WA</button>
+      <button type="button" class="btn btn-outline" @click="unduhEkspor('csv')">Ekspor CSV</button>
+      <button type="button" class="btn btn-outline" @click="unduhEkspor('xlsx')">Ekspor Excel (.xlsx)</button>
+      {% if can_edit_isu %}
+      <button type="button" class="btn btn-outline" @click="bukaModalWa()">+ Input Laphar / WA</button>
+      <button type="button" class="btn btn-primary" @click="bukaModalBaru()">+ Tambah Isu</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Filter HTMX -->
+  <div class="card">
+    <form
+      id="filter-isu-form"
+      class="filter-bar"
+      hx-get="/isu/tabel"
+      hx-target="#isu-tbody"
+      hx-swap="innerHTML">
+      <div class="form-group">
+        <label>Dari</label>
+        <input type="date" name="dari" value="{{ q_dari }}">
+      </div>
+      <div class="form-group">
+        <label>Sampai</label>
+        <input type="date" name="sampai" value="{{ q_sampai }}">
+      </div>
+      <div class="form-group">
+        <label>Wilayah</label>
+        <select name="wilayah_id">
+          <option value="">Semua Wilayah</option>
+          {% for w in wilayah_list %}
+          <option value="{{ w.id }}" {% if q_wilayah_id == w.id %}selected{% endif %}>{{ w.nama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Bidang</label>
+        <select name="kategori_id" x-model="filterKatId" @change="filterTopik = ''">
+          <option value="">Semua Bidang</option>
+          <template x-for="k in pohonKategori" :key="k.id">
+            <option :value="k.id" x-text="k.kode + ' — ' + k.nama"></option>
+          </template>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Topik</label>
+        <select name="topik" x-model="filterTopik">
+          <option value="">Semua Topik</option>
+          <template x-for="tp in filterTopikOptions()" :key="tp">
+            <option :value="tp" x-text="tp"></option>
+          </template>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Sub Topik</label>
+        <select name="sub_kategori_id">
+          <option value="">Semua Sub Topik</option>
+          <template x-for="s in filterSubOptions()" :key="s.id">
+            <option :value="s.id" x-text="s.kode + ' — ' + s.nama"></option>
+          </template>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Organisasi</label>
+        <input type="text" name="organisasi" value="{{ q_organisasi }}" placeholder="Nama organisasi...">
+      </div>
+      <div class="form-group">
+        <label>Tokoh</label>
+        <input type="text" name="tokoh" value="{{ q_tokoh }}" placeholder="Nama tokoh...">
+      </div>
+      <div class="form-group">
+        <label>Kata Kunci</label>
+        <input type="text" name="q" value="{{ q_keyword }}" placeholder="Cari isu/ringkasan...">
+      </div>
+      <button type="submit" class="btn btn-primary">Terapkan Filter</button>
+    </form>
+  </div>
+
+  <!-- Tabel Data Isu -->
+  <div class="card table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>NO</th>
+          <th>TANGGAL</th>
+          <th>KABUPATEN/KOTA</th>
+          <th>BIDANG</th>
+          <th>TOPIK</th>
+          <th>SUB TOPIK</th>
+          <th>ISU UTAMA &amp; RINGKASAN</th>
+          <th>ORGANISASI</th>
+          <th>TOKOH</th>
+          <th>SUMBER</th>
+          <th>AKSI</th>
+        </tr>
+      </thead>
+      <tbody id="isu-tbody">
+        {{ initial_rows_html|safe }}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Modal Tambah / Ubah Isu -->
+  <div x-cloak x-show="showModal" class="modal-backdrop">
+    <div class="modal-box">
+      <h2 style="margin-top:0;" x-text="editNo ? ('Ubah Data Isu #' + editNo) : 'Input Data Isu Baru'"></h2>
+      <form @submit.prevent="simpanIsu()" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+          <div class="form-group">
+            <label>Tanggal Isu *</label>
+            <input type="date" x-model="form.tanggal" required>
+          </div>
+          <div class="form-group">
+            <label>Waktu Kejadian (opsional)</label>
+            <input type="text" x-model="form.waktu_kejadian" placeholder="Mis: 13.40 s.d. 15.55 WIB">
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1.2fr 0.7fr;gap:0.75rem;">
+          <div class="form-group">
+            <label>Kabupaten/Kota (Jadetabek) *</label>
+            <select x-model="form.wilayah_id" required>
+              <option value="">-- Pilih Wilayah --</option>
+              {% for w in wilayah_list %}
+              {% if w.aktif %}
+              <option value="{{ w.id }}">{{ w.nama }}</option>
+              {% endif %}
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Lokasi Spesifik (opsional)</label>
+            <input type="text" x-model="form.lokasi_detail" placeholder="Mis: Resto Siang Malam, Tebet, Jaksel">
+          </div>
+          <div class="form-group">
+            <label>Jml Peserta</label>
+            <input type="number" min="0" x-model="form.jumlah_peserta" placeholder="70">
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:0.75rem;">
+          <div class="form-group">
+            <label>Bidang *</label>
+            <select x-model="formKatId" @change="onFormKatChange()" required>
+              <option value="">-- Pilih Bidang --</option>
+              <template x-for="k in pohonKategoriAktif" :key="k.id">
+                <option :value="String(k.id)" x-text="k.kode + ' — ' + k.nama"></option>
+              </template>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Topik *</label>
+            <select x-model="formTopik" @change="onFormTopikChange()" required>
+              <option value="">-- Pilih Topik --</option>
+              <template x-for="tp in formTopikOptions()" :key="tp">
+                <option :value="tp" x-text="tp"></option>
+              </template>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Sub Topik *</label>
+            <select x-model="form.sub_kategori_id" required>
+              <option value="">-- Pilih Sub Topik --</option>
+              <template x-for="s in formSubOptions()" :key="s.id">
+                <option :value="String(s.id)" x-text="s.kode + ' — ' + s.nama"></option>
+              </template>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Isu Utama *</label>
+          <input type="text" x-model="form.isu_utama" required minlength="3" placeholder="Pokok permasalahan / judul isu...">
+        </div>
+
+        <div class="form-group">
+          <label>Ringkasan</label>
+          <textarea x-model="form.ringkasan" placeholder="Uraian singkat kronologi / dampak..."></textarea>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+          <div class="form-group">
+            <label>Organisasi / Kelompok Terkait (pisahkan dengan `;`)</label>
+            <input type="text" x-model="form.organisasi_str" placeholder="Mis: Kontras; YLBHI; Walhi">
+          </div>
+          <div class="form-group">
+            <label>Tokoh Terkait (pisahkan dengan titik koma `;`)</label>
+            <input type="text" x-model="form.tokoh_str" placeholder="Mis: Tokoh A; Tokoh B">
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:0.75rem;">
+          <div class="form-group">
+            <label>Tingkat Ancaman (1-4)</label>
+            <select x-model="form.tingkat_ancaman">
+              <option value="">Tidak ditentukan</option>
+              <option value="1">1 - Rendah</option>
+              <option value="2">2 - Sedang</option>
+              <option value="3">3 - Tinggi</option>
+              <option value="4">4 - Kritis</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Sumber Informasi</label>
+            <input type="text" x-model="form.sumber" placeholder="Media / laporan lapangan / instansi...">
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button type="button" class="btn btn-outline" @click="showModal = false">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan Data</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Input Laphar / WhatsApp -->
+  <div x-cloak x-show="showWaModal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:860px;max-height:92vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+        <h2 style="margin:0;">Input Laphar / Pesan WhatsApp (Ekstraksi Otomatis)</h2>
+        <button type="button" class="btn btn-sm btn-outline" @click="showWaModal = false">&times;</button>
+      </div>
+      <div class="form-group" style="margin-bottom:0.75rem;">
+        <label>Tempel 1 atau beberapa laporan WA di bawah ini (bisa bernomor `1.`, `2.` atau dipisah `---`)</label>
+        <textarea x-model="waTeks" rows="5" placeholder="Tempel teks laporan informasi / Laphar dari WhatsApp..."></textarea>
+      </div>
+      <div style="display:flex;gap:0.5rem;margin-bottom:1rem;">
+        <button type="button" class="btn btn-primary" :disabled="waLoading || !waTeks.trim()" @click="ekstrakWa()">
+          <span x-text="waLoading ? 'Menganalisis...' : 'Ekstrak Otomatis'"></span>
+        </button>
+        <button type="button" class="btn btn-outline" @click="waTeks = ''; waItems = [];">Bersihkan</button>
+      </div>
+
+      <template x-for="(it, idx) in waItems" :key="idx">
+        <div class="card" style="background:#f8fafc;border:1px solid #cbd5e1;margin-bottom:0.85rem;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem;">
+            <div>
+              <strong>Laporan #<span x-text="idx + 1"></span></strong>
+              <span class="badge" :class="it.unsur.skor_kelengkapan >= 5 ? 'badge-NORMAL' : 'badge-WASPADA'"
+                x-text="'Unsur BI-DI-A-SI-BA-ME: ' + it.unsur.skor_kelengkapan + '/6'"></span>
+              <span x-show="!it.tanggal_terdeteksi" class="badge badge-WASPADA">Tanggal default hari ini</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-danger" @click="waItems.splice(idx, 1)">Hapus Item</button>
+          </div>
+
+          <div x-show="it.peringatan_non_strategis" class="badge badge-WASPADA" style="display:block;padding:0.4rem 0.65rem;margin-bottom:0.65rem;" x-text="it.peringatan_non_strategis"></div>
+          <div x-show="it.peringatan_duplikat" class="badge badge-AWAS" style="display:flex;justify-content:space-between;align-items:center;padding:0.45rem 0.65rem;margin-bottom:0.65rem;gap:0.5rem;">
+            <span x-text="'PERINGATAN DUPLIKAT: ' + it.peringatan_duplikat"></span>
+            <button type="button" class="btn btn-sm btn-outline" style="background:#fff;color:#b91c1c;" @click="waItems.splice(idx, 1)">Hapus Duplikat Ini</button>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.6rem;margin-bottom:0.6rem;">
+            <div class="form-group">
+              <label>Tanggal *</label>
+              <input type="date" x-model="it.tanggal" required>
+            </div>
+            <div class="form-group">
+              <label>Waktu Kejadian</label>
+              <input type="text" x-model="it.waktu_kejadian">
+            </div>
+            <div class="form-group">
+              <label>Jumlah Peserta</label>
+              <input type="number" min="0" x-model="it.jumlah_peserta">
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:0.6rem;margin-bottom:0.6rem;">
+            <div class="form-group">
+              <label>Kabupaten/Kota *</label>
+              <select x-model="it.wilayah_id" required>
+                <option value="">-- Pilih Wilayah --</option>
+                {% for w in wilayah_list %}
+                {% if w.aktif %}
+                <option value="{{ w.id }}">{{ w.nama }}</option>
+                {% endif %}
+                {% endfor %}
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Lokasi Spesifik</label>
+              <input type="text" x-model="it.lokasi_detail">
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:0.6rem;margin-bottom:0.6rem;">
+            <div class="form-group">
+              <label>Bidang *</label>
+              <select x-model="it.kategori_id" @change="it.topik = ''; it.sub_kategori_id = '';" required>
+                <option value="">-- Pilih Bidang --</option>
+                <template x-for="k in pohonKategoriAktif" :key="k.id">
+                  <option :value="String(k.id)" x-text="k.kode + ' — ' + k.nama"></option>
+                </template>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Topik *</label>
+              <select x-model="it.topik" @change="it.sub_kategori_id = '';" required>
+                <option value="">-- Pilih Topik --</option>
+                <template x-for="tp in waTopikOptions(it.kategori_id)" :key="tp">
+                  <option :value="tp" x-text="tp"></option>
+                </template>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Sub Topik *</label>
+              <select x-model="it.sub_kategori_id" required>
+                <option value="">-- Pilih Sub Topik --</option>
+                <template x-for="s in waSubOptions(it.kategori_id, it.topik)" :key="s.id">
+                  <option :value="String(s.id)" x-text="s.kode + ' — ' + s.nama"></option>
+                </template>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0.6rem;">
+            <label>Isu Utama *</label>
+            <input type="text" x-model="it.isu_utama" required>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.6rem;margin-bottom:0.6rem;">
+            <div class="form-group">
+              <label>Organisasi (pisahkan `;`)</label>
+              <input type="text" x-model="it.organisasi_str">
+            </div>
+            <div class="form-group">
+              <label>Tokoh (pisahkan `;`)</label>
+              <input type="text" x-model="it.tokoh_str">
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:0.6rem;margin-bottom:0.6rem;">
+            <div class="form-group">
+              <label>Tingkat Ancaman</label>
+              <select x-model="it.tingkat_ancaman">
+                <option value="1">1 - Rendah</option>
+                <option value="2">2 - Sedang</option>
+                <option value="3">3 - Tinggi</option>
+                <option value="4">4 - Kritis</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Sumber</label>
+              <input type="text" x-model="it.sumber">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Ringkasan / Narasi</label>
+            <textarea x-model="it.ringkasan" rows="3"></textarea>
+          </div>
+        </div>
+      </template>
+
+      <div x-show="waItems.length > 0" style="display:flex;justify-content:flex-end;gap:0.5rem;">
+        <button type="button" class="btn btn-outline" @click="showWaModal = false">Batal</button>
+        <button type="button" class="btn btn-primary" :disabled="waSaving" @click="simpanHasilWa()">
+          <span x-text="waSaving ? 'Menyimpan...' : ('Simpan ' + waItems.length + ' Laporan ke Database')"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function isuPage() {
+  return {
+    pohonKategori: [],
+    pohonKategoriAktif: [],
+    filterKatId: "",
+    filterTopik: "",
+    showModal: false,
+    showWaModal: false,
+    waTeks: "",
+    waItems: [],
+    waLoading: false,
+    waSaving: false,
+    editNo: null,
+    formKatId: "",
+    formTopik: "",
+    form: {
+      tanggal: "{{ default_sampai }}",
+      waktu_kejadian: "",
+      wilayah_id: "",
+      lokasi_detail: "",
+      jumlah_peserta: "",
+      sub_kategori_id: "",
+      isu_utama: "",
+      ringkasan: "",
+      organisasi_str: "",
+      tokoh_str: "",
+      sumber: "",
+      tingkat_ancaman: ""
+    },
+
+    async init() {
+      var self = this;
+      try {
+        this.pohonKategori = await window.apiFetch("/api/referensi/kategori");
+        this.pohonKategoriAktif = await window.apiFetch("/api/referensi/kategori?status=aktif");
+      } catch (e) {
+        window.showToast(e.message);
+      }
+
+      window.bukaEditIsu = async function (no) {
+        try {
+          var item = await window.apiFetch("/api/isu/" + no);
+          self.editNo = item.no;
+          self.formKatId = String(item.kategori_id);
+          self.formTopik = item.topik || "";
+          self.form = {
+            tanggal: item.tanggal,
+            waktu_kejadian: item.waktu_kejadian || "",
+            wilayah_id: String(item.wilayah_id),
+            lokasi_detail: item.lokasi_detail || "",
+            jumlah_peserta: item.jumlah_peserta !== null && item.jumlah_peserta !== undefined ? String(item.jumlah_peserta) : "",
+            sub_kategori_id: String(item.sub_kategori_id),
+            isu_utama: item.isu_utama,
+            ringkasan: item.ringkasan || "",
+            organisasi_str: (item.organisasi || []).join("; "),
+            tokoh_str: (item.tokoh || []).join("; "),
+            sumber: item.sumber || "",
+            tingkat_ancaman: item.tingkat_ancaman ? String(item.tingkat_ancaman) : ""
+          };
+          self.showModal = true;
+        } catch (err) {
+          window.showToast(err.message);
+        }
+      };
+
+      window.salinFormatWaIsu = async function (no) {
+        try {
+          var item = await window.apiFetch("/api/isu/" + no);
+          var teks = self.formatIsuKeLapharWa(item, null);
+          await navigator.clipboard.writeText(teks);
+          window.showToast("Format Laphar WA isu #" + no + " disalin ke clipboard");
+        } catch (err) {
+          window.showToast(err.message || "Gagal menyalin format WA");
+        }
+      };
+
+      window.hapusIsu = async function (no) {
+        if (!confirm("Hapus (soft-delete) isu #" + no + "?")) return;
+        try {
+          await window.apiFetch("/api/isu/" + no, { method: "DELETE" });
+          window.showToast("Isu #" + no + " dihapus");
+          htmx.trigger("#filter-isu-form", "submit");
+        } catch (err) {
+          window.showToast(err.message);
+        }
+      };
+    },
+
+    filterTopikOptions() {
+      var list = !this.filterKatId
+        ? this.pohonKategori.flatMap(k => k.sub_kategori)
+        : ((this.pohonKategori.find(x => String(x.id) === String(this.filterKatId)) || {}).sub_kategori || []);
+      return Array.from(new Set(list.map(s => s.topik).filter(Boolean)));
+    },
+
+    filterSubOptions() {
+      var list = !this.filterKatId
+        ? this.pohonKategori.flatMap(k => k.sub_kategori)
+        : ((this.pohonKategori.find(x => String(x.id) === String(this.filterKatId)) || {}).sub_kategori || []);
+      if (this.filterTopik) {
+        list = list.filter(s => s.topik === this.filterTopik);
+      }
+      return list;
+    },
+
+    formTopikOptions() {
+      var k = this.pohonKategoriAktif.find(x => String(x.id) === String(this.formKatId));
+      if (!k) return [];
+      return Array.from(new Set(k.sub_kategori.map(s => s.topik).filter(Boolean)));
+    },
+
+    formSubOptions() {
+      var k = this.pohonKategoriAktif.find(x => String(x.id) === String(this.formKatId));
+      if (!k) return [];
+      if (!this.formTopik) return k.sub_kategori;
+      return k.sub_kategori.filter(s => s.topik === this.formTopik);
+    },
+
+    onFormKatChange() {
+      this.formTopik = "";
+      this.form.sub_kategori_id = "";
+    },
+
+    onFormTopikChange() {
+      this.form.sub_kategori_id = "";
+    },
+
+    bukaModalBaru() {
+      this.editNo = null;
+      this.formKatId = "";
+      this.formTopik = "";
+      this.form = {
+        tanggal: "{{ default_sampai }}",
+        waktu_kejadian: "",
+        wilayah_id: "",
+        lokasi_detail: "",
+        jumlah_peserta: "",
+        sub_kategori_id: "",
+        isu_utama: "",
+        ringkasan: "",
+        organisasi_str: "",
+        tokoh_str: "",
+        sumber: "",
+        tingkat_ancaman: ""
+      };
+      this.showModal = true;
+    },
+
+    bukaModalWa() {
+      this.waTeks = "";
+      this.waItems = [];
+      this.showWaModal = true;
+    },
+
+    waTopikOptions(katId) {
+      var k = this.pohonKategoriAktif.find(x => String(x.id) === String(katId));
+      if (!k) return [];
+      return Array.from(new Set(k.sub_kategori.map(s => s.topik).filter(Boolean)));
+    },
+
+    waSubOptions(katId, topik) {
+      var k = this.pohonKategoriAktif.find(x => String(x.id) === String(katId));
+      if (!k) return [];
+      if (!topik) return k.sub_kategori;
+      return k.sub_kategori.filter(s => s.topik === topik);
+    },
+
+    async ekstrakWa() {
+      this.waLoading = true;
+      try {
+        var res = await window.apiFetch("/api/isu/parse-wa", {
+          method: "POST",
+          json: { teks: this.waTeks }
+        });
+        this.waItems = (res.items || []).map(function (it) {
+          return {
+            tanggal: it.tanggal,
+            tanggal_terdeteksi: it.tanggal_terdeteksi,
+            waktu_kejadian: it.waktu_kejadian || "",
+            wilayah_id: it.wilayah_id ? String(it.wilayah_id) : "",
+            lokasi_detail: it.lokasi_detail || "",
+            jumlah_peserta: it.jumlah_peserta !== null && it.jumlah_peserta !== undefined ? String(it.jumlah_peserta) : "",
+            kategori_id: it.kategori_id ? String(it.kategori_id) : "",
+            topik: it.topik || "",
+            sub_kategori_id: it.sub_kategori_id ? String(it.sub_kategori_id) : "",
+            isu_utama: it.isu_utama || "",
+            ringkasan: it.ringkasan || "",
+            organisasi_str: (it.organisasi || []).join("; "),
+            tokoh_str: (it.tokoh || []).join("; "),
+            tingkat_ancaman: String(it.tingkat_ancaman || 1),
+            sumber: it.sumber || "Laporan Harian (WhatsApp)",
+            unsur: it.unsur || { skor_kelengkapan: 0 },
+            peringatan_non_strategis: it.peringatan_non_strategis || null,
+            duplikat_isu_no: it.duplikat_isu_no || null,
+            peringatan_duplikat: it.peringatan_duplikat || null
+          };
+        });
+      } catch (err) {
+        window.showToast(err.message);
+      } finally {
+        this.waLoading = false;
+      }
+    },
+
+    async simpanHasilWa() {
+      var splitList = function (txt) {
+        return (txt || "").split(/[;,\n]+/).map(s => s.trim()).filter(Boolean);
+      };
+      var itemsPayload = [];
+      for (var i = 0; i < this.waItems.length; i++) {
+        var it = this.waItems[i];
+        if (!it.tanggal || !it.wilayah_id || !it.sub_kategori_id || !it.isu_utama.trim()) {
+          window.showToast("Laporan #" + (i + 1) + ": Tanggal, Wilayah, Sub Topik, dan Isu Utama wajib diisi");
+          return;
+        }
+        itemsPayload.push({
+          tanggal: it.tanggal,
+          waktu_kejadian: it.waktu_kejadian || null,
+          wilayah_id: Number(it.wilayah_id),
+          lokasi_detail: it.lokasi_detail || null,
+          jumlah_peserta: it.jumlah_peserta !== "" ? Number(it.jumlah_peserta) : null,
+          sub_kategori_id: Number(it.sub_kategori_id),
+          isu_utama: it.isu_utama,
+          ringkasan: it.ringkasan || null,
+          organisasi: splitList(it.organisasi_str),
+          tokoh: splitList(it.tokoh_str),
+          sumber: it.sumber || null,
+          tingkat_ancaman: it.tingkat_ancaman ? Number(it.tingkat_ancaman) : null
+        });
+      }
+      this.waSaving = true;
+      try {
+        var res = await window.apiFetch("/api/isu/simpan-batch", {
+          method: "POST",
+          json: { items: itemsPayload }
+        });
+        window.showToast(res.saved_count + " laporan berhasil disimpan ke database");
+        this.showWaModal = false;
+        this.waItems = [];
+        this.waTeks = "";
+        htmx.trigger("#filter-isu-form", "submit");
+      } catch (err) {
+        window.showToast(err.message);
+      } finally {
+        this.waSaving = false;
+      }
+    },
+
+    async simpanIsu() {
+      var orgArr = this.form.organisasi_str
+        .split(/[;,\n]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      var tokohArr = this.form.tokoh_str
+        .split(/[;,\n]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      var payload = {
+        tanggal: this.form.tanggal,
+        waktu_kejadian: this.form.waktu_kejadian || null,
+        wilayah_id: Number(this.form.wilayah_id),
+        lokasi_detail: this.form.lokasi_detail || null,
+        jumlah_peserta: this.form.jumlah_peserta !== "" ? Number(this.form.jumlah_peserta) : null,
+        sub_kategori_id: Number(this.form.sub_kategori_id),
+        isu_utama: this.form.isu_utama,
+        ringkasan: this.form.ringkasan || null,
+        organisasi: orgArr,
+        tokoh: tokohArr,
+        sumber: this.form.sumber || null,
+        tingkat_ancaman: this.form.tingkat_ancaman ? Number(this.form.tingkat_ancaman) : null
+      };
+      try {
+        if (this.editNo) {
+          await window.apiFetch("/api/isu/" + this.editNo, { method: "PUT", json: payload });
+          window.showToast("Isu #" + this.editNo + " diperbarui");
+        } else {
+          await window.apiFetch("/api/isu", { method: "POST", json: payload });
+          window.showToast("Data isu baru berhasil disimpan");
+        }
+        this.showModal = false;
+        htmx.trigger("#filter-isu-form", "submit");
+      } catch (err) {
+        window.showToast(err.message);
+      }
+    },
+
+    formatTanggalIndo(isoDate) {
+      if (!isoDate) return "";
+      var bulan = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+      var parts = String(isoDate).split("-");
+      if (parts.length !== 3) return isoDate;
+      var idxBln = Number(parts[1]) - 1;
+      return Number(parts[2]) + " " + (bulan[idxBln] || parts[1]) + " " + parts[0];
+    },
+
+    formatIsuKeLapharWa(item, nomorOpt) {
+      var prefix = nomorOpt ? (nomorOpt + ". ") : "";
+      var tglIndo = this.formatTanggalIndo(item.tanggal);
+      var waktuPart = item.waktu_kejadian ? (" pukul " + item.waktu_kejadian) : "";
+      var lokasi = item.lokasi_detail ? (item.lokasi_detail + " (" + item.kabupaten_kota + ")") : item.kabupaten_kota;
+      var pesertaPart = item.jumlah_peserta ? (", dihadiri " + item.jumlah_peserta + " orang") : "";
+      var orgPart = (item.organisasi && item.organisasi.length) ? (" melibatkan organisasi " + item.organisasi.join(", ")) : "";
+      var tokohPart = (item.tokoh && item.tokoh.length) ? (" dengan tokoh " + item.tokoh.join(", ")) : "";
+      var ringkasanPart = item.ringkasan ? (" " + item.ringkasan) : "";
+      return prefix + "*" + item.isu_utama + "*. Pada tanggal " + tglIndo + waktuPart +
+        ", di " + lokasi + " tercatat kegiatan bidang " + item.kategori + " [" + item.topik + " - " + item.sub_kategori + "]" +
+        pesertaPart + orgPart + tokohPart + "." + ringkasanPart;
+    },
+
+    async salinRekapWaFilter() {
+      try {
+        var formEl = document.getElementById("filter-isu-form");
+        var params = new URLSearchParams(new FormData(formEl));
+        params.set("limit", "50");
+        var res = await window.apiFetch("/api/isu?" + params.toString());
+        var items = res.items || [];
+        if (items.length === 0) {
+          window.showToast("Tidak ada data isu pada filter saat ini");
+          return;
+        }
+        var lines = ["*LAPORAN HARIAN PEMANTAUAN ISU STRATEGIS JADETABEK*", ""];
+        for (var i = 0; i < items.length; i++) {
+          lines.push(this.formatIsuKeLapharWa(items[i], i + 1));
+        }
+        await navigator.clipboard.writeText(lines.join("\n\n"));
+        window.showToast(items.length + " laporan Laphar WA disalin ke clipboard");
+      } catch (err) {
+        window.showToast(err.message || "Gagal menyalin rekap WA");
+      }
+    },
+
+    unduhEkspor(fmt) {
+      var formEl = document.getElementById("filter-isu-form");
+      var params = new URLSearchParams(new FormData(formEl));
+      params.set("format", fmt);
+      window.location.href = "/api/isu/ekspor?" + params.toString();
+    }
+  };
+}
+</script>
+{% endblock %}

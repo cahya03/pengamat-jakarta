@@ -1,0 +1,13 @@
+# Target & build artifacts
+/target
+Cargo.lock
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Temporary upload/test artifacts
+/tmp_uploads
+*.log
+.DS_Store

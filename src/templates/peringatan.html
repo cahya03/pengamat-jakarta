@@ -1,0 +1,235 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div x-data="peringatanPage()" x-init="init()">
+  <div class="page-header">
+    <div>
+      <h1>Pusat Peringatan Dini (Early Warning System)</h1>
+      <div style="color:#475569;font-size:13px;">Deteksi otomatis lonjakan z-score 28 hari, konvergensi lintas wilayah, konvergensi kategori, &amp; tokoh berulang</div>
+    </div>
+    <div style="display:flex;gap:0.5rem;">
+      <a href="/peringatan/ringkasan-harian" class="btn btn-outline">Ringkasan Eksekutif Harian (PDF/Cetak)</a>
+      {% if is_admin %}
+      <button type="button" class="btn btn-primary" @click="picuEvaluasi()">Evaluasi Sekarang</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <div style="display:flex;gap:0.5rem;margin-bottom:1rem;">
+    <button type="button" class="btn" :class="tab === 'daftar' ? 'btn-primary' : 'btn-outline'" @click="tab = 'daftar'">Daftar Peringatan</button>
+    <button type="button" class="btn" :class="tab === 'matriks' ? 'btn-primary' : 'btn-outline'" @click="tab = 'matriks'; muatSkorRisiko()">Skor Risiko Gabungan (0–100)</button>
+  </div>
+
+  <!-- TAB 1: DAFTAR PERINGATAN -->
+  <div x-show="tab === 'daftar'">
+    <div class="card filter-bar">
+      <div class="form-group">
+        <label>Level</label>
+        <select x-model="filter.level" @change="muatDaftar()">
+          <option value="">Semua Level</option>
+          <option value="AWAS">AWAS</option>
+          <option value="SIAGA">SIAGA</option>
+          <option value="WASPADA">WASPADA</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Status</label>
+        <select x-model="filter.status" @change="muatDaftar()">
+          <option value="">Semua Status</option>
+          <option value="baru">Baru</option>
+          <option value="ditinjau">Ditinjau</option>
+          <option value="ditindaklanjuti">Ditindaklanjuti</option>
+          <option value="ditutup">Ditutup</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Wilayah</label>
+        <select x-model="filter.wilayah_id" @change="muatDaftar()">
+          <option value="">Semua Wilayah</option>
+          {% for w in wilayah_list %}
+          <option value="{{ w.id }}">{{ w.nama }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <template x-for="p in daftar" :key="p.id">
+      <div class="card" style="border-left:5px solid;" :style="warnaBorder(p.level)">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
+          <div>
+            <div style="display:flex;gap:0.45rem;align-items:center;margin-bottom:0.35rem;">
+              <span class="badge" :class="'badge-' + p.level" x-text="p.level + ' | Skor ' + p.skor"></span>
+              <span class="badge badge-muted" x-text="p.status.toUpperCase()"></span>
+              <span style="color:#64748b;font-size:12px;" x-text="p.tanggal"></span>
+            </div>
+            <h3 style="margin:0 0 0.35rem 0;font-size:1.05rem;" x-text="p.judul"></h3>
+            <p style="margin:0;color:#334155;" x-text="p.penjelasan"></p>
+            <div x-show="p.catatan_tindak_lanjut" style="margin-top:0.5rem;padding:0.45rem 0.65rem;background:#f8fafc;border-radius:6px;font-size:12.5px;">
+              <strong>Catatan Tindak Lanjut:</strong> <span x-text="p.catatan_tindak_lanjut"></span>
+            </div>
+          </div>
+          <div style="display:flex;gap:0.4rem;">
+            <button type="button" class="btn btn-sm btn-outline" @click="bukaDetail(p.id)">
+              Drill-Down (<span x-text="p.isu_nos.length"></span> Isu)
+            </button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <div x-show="daftar.length === 0" class="card" style="text-align:center;color:#64748b;">
+      Belum ada peringatan dini pada filter ini.
+    </div>
+  </div>
+
+  <!-- TAB 2: MATRIKS SKOR RISIKO -->
+  <div x-cloak x-show="tab === 'matriks'" class="card table-wrap">
+    <h2 class="card-title">Skor Risiko Gabungan (0–100) per Wilayah &amp; Sub Topik</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Level</th>
+          <th>Skor</th>
+          <th>Wilayah</th>
+          <th>Sub Topik</th>
+          <th>Volume Hari Ini</th>
+          <th>Rata-Rata 28 Hari</th>
+          <th>Z-Score</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-for="r in skorRisiko" :key="r.wilayah_id + '-' + r.sub_kategori_id">
+          <tr>
+            <td><span class="badge" :class="'badge-' + r.level" x-text="r.level"></span></td>
+            <td><strong x-text="r.skor"></strong></td>
+            <td x-text="r.wilayah_nama"></td>
+            <td x-text="r.sub_kategori_kode + ' — ' + r.sub_kategori_nama"></td>
+            <td x-text="r.volume_hari_ini"></td>
+            <td x-text="r.rata_28_hari"></td>
+            <td x-text="r.z_score"></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- MODAL DRILL-DOWN & TINDAK LANJUT -->
+  <div x-cloak x-show="detail" class="modal-backdrop">
+    <div class="modal-box" style="max-width:780px;">
+      <h2 style="margin-top:0;" x-text="detail?.peringatan?.judul"></h2>
+      <p x-text="detail?.peringatan?.penjelasan"></p>
+
+      {% if can_tindak_lanjut %}
+      <form @submit.prevent="simpanTindakLanjut()" class="card" style="background:#f8fafc;">
+        <h3 class="card-title">Tindak Lanjut Pimpinan / Admin</h3>
+        <div class="filter-bar">
+          <div class="form-group">
+            <label>Status Penanganan</label>
+            <select x-model="tlStatus">
+              <option value="baru">Baru</option>
+              <option value="ditinjau">Ditinjau</option>
+              <option value="ditindaklanjuti">Ditindaklanjuti</option>
+              <option value="ditutup">Ditutup</option>
+            </select>
+          </div>
+          <div class="form-group" style="flex:1;">
+            <label>Catatan / Arahan</label>
+            <input type="text" x-model="tlCatatan" placeholder="Arahan tindak lanjut...">
+          </div>
+          <button type="submit" class="btn btn-primary">Simpan Status</button>
+        </div>
+      </form>
+      {% endif %}
+
+      <h3 style="font-size:13.5px;">Daftar Isu Pemicu</h3>
+      <div class="table-wrap" style="max-height:280px;overflow-y:auto;">
+        <table>
+          <thead><tr><th>NO</th><th>Tanggal</th><th>Wilayah</th><th>Sub</th><th>Isu Utama</th></tr></thead>
+          <tbody>
+            <template x-for="i in (detail?.isu_pemicu || [])" :key="i.no">
+              <tr>
+                <td x-text="i.no"></td>
+                <td x-text="i.tanggal"></td>
+                <td x-text="i.kabupaten_kota"></td>
+                <td x-text="i.sub_kategori_kode"></td>
+                <td x-text="i.isu_utama"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;margin-top:1rem;">
+        <button type="button" class="btn btn-outline" @click="detail = null">Tutup</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function peringatanPage() {
+  return {
+    tab: "daftar",
+    filter: { level: "", status: "", wilayah_id: "" },
+    daftar: [],
+    skorRisiko: [],
+    detail: null,
+    tlStatus: "ditinjau",
+    tlCatatan: "",
+
+    init() { this.muatDaftar(); },
+
+    warnaBorder(lvl) {
+      if (lvl === "AWAS") return "border-left-color:#dc2626";
+      if (lvl === "SIAGA") return "border-left-color:#ea580c";
+      if (lvl === "WASPADA") return "border-left-color:#eab308";
+      return "border-left-color:#22c55e";
+    },
+
+    async muatDaftar() {
+      var p = new URLSearchParams();
+      if (this.filter.level) p.set("level", this.filter.level);
+      if (this.filter.status) p.set("status", this.filter.status);
+      if (this.filter.wilayah_id) p.set("wilayah_id", this.filter.wilayah_id);
+      try { this.daftar = await window.apiFetch("/api/peringatan?" + p.toString()); }
+      catch (e) { window.showToast(e.message); }
+    },
+
+    async muatSkorRisiko() {
+      try { this.skorRisiko = await window.apiFetch("/api/peringatan/skor-risiko"); }
+      catch (e) { window.showToast(e.message); }
+    },
+
+    async bukaDetail(id) {
+      try {
+        this.detail = await window.apiFetch("/api/peringatan/" + id);
+        this.tlStatus = this.detail.peringatan.status;
+        this.tlCatatan = this.detail.peringatan.catatan_tindak_lanjut || "";
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    async simpanTindakLanjut() {
+      try {
+        await window.apiFetch("/api/peringatan/" + this.detail.peringatan.id + "/status", {
+          method: "PATCH",
+          json: { status: this.tlStatus, catatan_tindak_lanjut: this.tlCatatan }
+        });
+        window.showToast("Status peringatan diperbarui");
+        this.detail = null;
+        this.muatDaftar();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    async picuEvaluasi() {
+      try {
+        var res = await window.apiFetch("/api/admin/early-warning/jalankan", { method: "POST", json: {} });
+        window.showToast("Evaluasi selesai: " + res.peringatan_baru_atau_diperbarui + " peringatan aktif");
+        this.muatDaftar();
+      } catch (e) { window.showToast(e.message); }
+    }
+  };
+}
+</script>
+{% endblock %}

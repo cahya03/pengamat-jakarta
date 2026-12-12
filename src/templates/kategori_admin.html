@@ -1,0 +1,581 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div x-data="kategoriAdminPage()" x-init="init()">
+  <div class="page-header">
+    <div>
+      <h1>Kelola Bidang, Topik, Sub Topik &amp; Alias Wilayah</h1>
+      <div style="color:#475569;font-size:13px;">Mengubah kode, bidang, topik, atau sub topik menggunakan ID internal — aman tanpa meng-update jutaan baris isu</div>
+    </div>
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+      <a href="/api/admin/kategori/ekspor" class="btn btn-outline">Ekspor Excel (KATEGORI.xlsx)</a>
+      <button type="button" class="btn btn-outline" @click="showImportModal = true">Import Excel Bidang/Topik</button>
+      <button type="button" class="btn btn-primary" @click="bukaModalKatBaru()">+ Bidang Baru</button>
+    </div>
+  </div>
+
+  <!-- Tab Navigasi -->
+  <div style="display:flex;gap:0.5rem;margin-bottom:1rem;">
+    <button type="button" class="btn" :class="tab === 'pohon' ? 'btn-primary' : 'btn-outline'" @click="tab = 'pohon'">Pohon Bidang &amp; Topik</button>
+    <button type="button" class="btn" :class="tab === 'wilayah' ? 'btn-primary' : 'btn-outline'" @click="tab = 'wilayah'; muatWilayah()">Alias Wilayah (12 Kab/Kota)</button>
+    <button type="button" class="btn" :class="tab === 'log' ? 'btn-primary' : 'btn-outline'" @click="tab = 'log'; muatLog()">Log Perubahan Referensi</button>
+  </div>
+
+  <!-- TAB 1: POHON BIDANG -> TOPIK -> SUB TOPIK -->
+  <div x-show="tab === 'pohon'">
+    <div class="card filter-bar">
+      <div class="form-group">
+        <label>Cari Kode / Bidang / Topik / Sub Topik</label>
+        <input type="text" x-model="filter.q" @input.debounce.300ms="muatPohon()" placeholder="Mis: PL01, ORPOL, Giat Parpol, SDM, Terorisme...">
+      </div>
+      <div class="form-group">
+        <label>Status</label>
+        <select x-model="filter.status" @change="muatPohon()">
+          <option value="semua">Semua (Aktif &amp; Nonaktif)</option>
+          <option value="aktif">Hanya Aktif</option>
+          <option value="nonaktif">Hanya Nonaktif</option>
+        </select>
+      </div>
+    </div>
+
+    <template x-for="(kat, kIdx) in pohon" :key="kat.id">
+      <div class="card" draggable="true" @dragstart="dragKatIdx = kIdx" @dragover.prevent @drop="dropKategori(kIdx)">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem;">
+          <div style="display:flex;align-items:center;gap:0.5rem;">
+            <span style="cursor:grab;color:#64748b;" title="Seret untuk ubah urutan">&#9776;</span>
+            <strong style="font-size:1.05rem;" x-text="kat.kode + ' — ' + kat.nama"></strong>
+            <span class="badge" :class="kat.aktif ? 'badge-NORMAL' : 'badge-muted'" x-text="kat.aktif ? 'Aktif' : 'Nonaktif'"></span>
+            <span class="badge badge-muted" x-text="kat.sub_kategori.length + ' sub topik | ' + kat.total_isu + ' isu'"></span>
+          </div>
+          <div style="display:flex;gap:0.35rem;">
+            <button type="button" class="btn btn-sm btn-outline" @click="geserKategori(kIdx, -1)">&uarr;</button>
+            <button type="button" class="btn btn-sm btn-outline" @click="geserKategori(kIdx, 1)">&darr;</button>
+            <button type="button" class="btn btn-sm btn-outline" @click="bukaEditKat(kat)">Ubah Bidang</button>
+            <button type="button" class="btn btn-sm btn-primary" @click="bukaModalSubBaru(kat.id)">+ Sub Topik</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Urut</th>
+                <th>Kode</th>
+                <th>Topik</th>
+                <th>Sub Topik</th>
+                <th>Prioritas EW</th>
+                <th>Bobot</th>
+                <th>Dipakai</th>
+                <th>Status</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="(sub, sIdx) in kat.sub_kategori" :key="sub.id">
+                <tr>
+                  <td style="white-space:nowrap;">
+                    <button type="button" class="btn btn-sm btn-outline" @click="geserSub(kat, sIdx, -1)">&uarr;</button>
+                    <button type="button" class="btn btn-sm btn-outline" @click="geserSub(kat, sIdx, 1)">&darr;</button>
+                  </td>
+                  <td><strong x-text="sub.kode"></strong></td>
+                  <td><span class="badge badge-muted" style="font-weight:600;" x-text="sub.topik || '-'"></span></td>
+                  <td>
+                    <div style="font-weight:600;" x-text="sub.nama"></div>
+                    <div x-show="sub.ruang_lingkup" style="font-size:12px;color:#475569;" x-text="sub.ruang_lingkup"></div>
+                  </td>
+                  <td>
+                    <span x-show="sub.prioritas" class="badge badge-SIAGA">&#9733; Prioritas</span>
+                    <span x-show="!sub.prioritas" style="color:#94a3b8;">Standar</span>
+                  </td>
+                  <td x-text="sub.bobot_peringatan"></td>
+                  <td x-text="sub.jumlah_isu + ' isu'"></td>
+                  <td>
+                    <span class="badge" :class="sub.aktif ? 'badge-NORMAL' : 'badge-muted'" x-text="sub.aktif ? 'Aktif' : 'Nonaktif'"></span>
+                  </td>
+                  <td style="white-space:nowrap;display:flex;gap:0.3rem;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm btn-outline" @click="bukaEditSub(sub)">Ubah</button>
+                    <button type="button" class="btn btn-sm btn-outline" @click="bukaPindah(sub)">Pindah</button>
+                    <button type="button" class="btn btn-sm btn-outline" @click="bukaMerge(sub)">Merge</button>
+                    <button x-show="sub.jumlah_isu === 0" type="button" class="btn btn-sm btn-danger" @click="hapusSubPermanen(sub)">Hapus</button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <!-- TAB 2: WILAYAH & ALIAS -->
+  <div x-cloak x-show="tab === 'wilayah'" class="card">
+    <h2 class="card-title">Referensi 12 Kabupaten/Kota Jadetabek &amp; Alias Penulisan</h2>
+    <table>
+      <thead><tr><th>Kode</th><th>Kabupaten/Kota</th><th>Tipe</th><th>Isu</th><th>Alias Terdaftar</th><th>Tambah Alias</th></tr></thead>
+      <tbody>
+        <template x-for="w in wilayah" :key="w.id">
+          <tr>
+            <td x-text="w.kode"></td>
+            <td><strong x-text="w.nama"></strong></td>
+            <td x-text="w.tipe"></td>
+            <td x-text="w.jumlah_isu"></td>
+            <td>
+              <template x-for="a in w.aliases" :key="a.id">
+                <span class="badge badge-muted" style="margin:2px;">
+                  <span x-text="a.alias"></span>
+                  <a href="#" style="color:#dc2626;margin-left:4px;" @click.prevent="hapusAlias(a.id)">&times;</a>
+                </span>
+              </template>
+            </td>
+            <td>
+              <form @submit.prevent="tambahAlias(w.id, $event)" style="display:flex;gap:0.35rem;">
+                <input type="text" name="alias" placeholder="Alias baru..." required minlength="2" style="width:140px;">
+                <button type="submit" class="btn btn-sm btn-primary">+</button>
+              </form>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- TAB 3: LOG PERUBAHAN -->
+  <div x-cloak x-show="tab === 'log'" class="card table-wrap">
+    <h2 class="card-title">Log Audit Perubahan Referensi (`ref_perubahan_log`)</h2>
+    <table>
+      <thead><tr><th>Waktu</th><th>Entitas</th><th>ID</th><th>Aksi</th><th>Data Lama</th><th>Data Baru</th></tr></thead>
+      <tbody>
+        <template x-for="l in logs" :key="l.id">
+          <tr>
+            <td x-text="new Date(l.waktu).toLocaleString('id-ID')"></td>
+            <td x-text="l.entitas"></td>
+            <td x-text="l.entitas_id"></td>
+            <td><span class="badge badge-muted" x-text="l.aksi"></span></td>
+            <td><code style="font-size:11px;" x-text="l.data_lama ? JSON.stringify(l.data_lama) : '-'"></code></td>
+            <td><code style="font-size:11px;" x-text="l.data_baru ? JSON.stringify(l.data_baru) : '-'"></code></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- MODAL BIDANG -->
+  <div x-cloak x-show="showKatModal" class="modal-backdrop">
+    <div class="modal-box">
+      <h2 style="margin-top:0;" x-text="katForm.id ? 'Ubah Bidang' : 'Tambah Bidang'"></h2>
+      <form @submit.prevent="simpanKat()" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div class="form-group"><label>Kode Bidang *</label><input type="text" x-model="katForm.kode" required></div>
+        <div class="form-group"><label>Nama Bidang *</label><input type="text" x-model="katForm.nama" required></div>
+        <div class="form-group"><label>Urutan</label><input type="number" x-model="katForm.urutan" required></div>
+        <label style="display:flex;align-items:center;gap:0.5rem;"><input type="checkbox" x-model="katForm.aktif"> Bidang Aktif</label>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+          <button type="button" class="btn btn-outline" @click="showKatModal = false">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL TOPIK & SUB TOPIK -->
+  <div x-cloak x-show="showSubModal" class="modal-backdrop">
+    <div class="modal-box">
+      <h2 style="margin-top:0;" x-text="subForm.id ? 'Ubah Topik & Sub Topik' : 'Tambah Sub Topik Baru'"></h2>
+      <form @submit.prevent="simpanSub()" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div style="display:grid;grid-template-columns:1fr 2fr;gap:0.75rem;">
+          <div class="form-group"><label>Kode Sub Topik *</label><input type="text" x-model="subForm.kode" placeholder="Mis: PL01" required></div>
+          <div class="form-group">
+            <label>Topik *</label>
+            <input type="text" list="daftar-topik-bidang" x-model="subForm.topik" placeholder="Mis: ORPOL" required>
+            <datalist id="daftar-topik-bidang">
+              <template x-for="tp in daftarTopikPadaBidang(subForm.kategori_id)" :key="tp">
+                <option :value="tp"></option>
+              </template>
+            </datalist>
+          </div>
+        </div>
+        <div class="form-group"><label>Sub Topik *</label><input type="text" x-model="subForm.nama" placeholder="Mis: Giat Parpol" required></div>
+        <div class="form-group"><label>Contoh Organisasi / Kata Kunci (opsional, untuk deteksi WA)</label><input type="text" x-model="subForm.ruang_lingkup" placeholder="Mis: Kontras, YLBHI, Walhi..."></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+          <div class="form-group"><label>Bobot Peringatan (1-10)</label><input type="number" min="1" max="10" x-model="subForm.bobot_peringatan" required></div>
+          <div class="form-group"><label>Urutan</label><input type="number" x-model="subForm.urutan" required></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:0.5rem;"><input type="checkbox" x-model="subForm.prioritas"> Prioritas Early Warning (ambang lebih sensitif)</label>
+        <label style="display:flex;align-items:center;gap:0.5rem;"><input type="checkbox" x-model="subForm.aktif"> Sub Topik Aktif</label>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+          <button type="button" class="btn btn-outline" @click="showSubModal = false">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL PINDAH INDUK -->
+  <div x-cloak x-show="showPindahModal" class="modal-backdrop">
+    <div class="modal-box">
+      <h2 style="margin-top:0;">Pindahkan Sub Topik ke Bidang Lain</h2>
+      <p style="font-size:13px;">Memindahkan <strong x-text="pindahTarget?.kode"></strong> hanya mengubah relasi referensi tanpa menyentuh tabel isu.</p>
+      <div class="form-group">
+        <label>Bidang Tujuan</label>
+        <select x-model="tujuanKatId">
+          <template x-for="k in pohon" :key="k.id">
+            <option :value="k.id" x-text="k.kode + ' — ' + k.nama"></option>
+          </template>
+        </select>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:1rem;">
+        <button type="button" class="btn btn-outline" @click="showPindahModal = false">Batal</button>
+        <button type="button" class="btn btn-primary" @click="eksekusiPindah()">Pindahkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL MERGE SUB-KATEGORI -->
+  <div x-cloak x-show="showMergeModal" class="modal-backdrop">
+    <div class="modal-box">
+      <h2 style="margin-top:0;">Gabungkan (Merge) Sub-Kategori</h2>
+      <p style="font-size:13px;">Seluruh isu dari <strong x-text="mergeSumber?.kode + ' - ' + mergeSumber?.nama"></strong> akan dialihkan per chunk ke sub-kategori tujuan, lalu sumber dinonaktifkan.</p>
+      <div class="form-group">
+        <label>Sub-Kategori Tujuan (Aktif)</label>
+        <select x-model="mergeTujuanId" @change="cekEstimasiMerge()">
+          <option value="">-- Pilih Tujuan --</option>
+          <template x-for="s in semuaSubAktifSelainSumber()" :key="s.id">
+            <option :value="s.id" x-text="s.kode + ' — ' + s.nama"></option>
+          </template>
+        </select>
+      </div>
+      <div x-show="mergeEstimasi !== null" class="card" style="margin-top:0.75rem;background:#f8fafc;">
+        Estimasi baris isu yang akan dialihkan: <strong x-text="mergeEstimasi"></strong> baris.
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:1rem;">
+        <button type="button" class="btn btn-outline" @click="showMergeModal = false">Batal</button>
+        <button type="button" class="btn btn-danger" :disabled="!mergeTujuanId" @click="eksekusiMerge()">Jalankan Merge</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL IMPORT KATEGORI EXCEL (DIFF PREVIEW -> KONFIRMASI) -->
+  <div x-cloak x-show="showImportModal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:780px;">
+      <h2 style="margin-top:0;">Import Kategori dari Excel (`KATEGORI.xlsx`)</h2>
+      <form @submit.prevent="previewImportKat()" class="filter-bar" style="margin-bottom:1rem;">
+        <input type="file" id="kat-xlsx-input" accept=".xlsx,.xls" required>
+        <button type="submit" class="btn btn-primary">Tampilkan Diff Preview</button>
+      </form>
+
+      <div x-show="katDiff">
+        <div class="grid-4">
+          <div class="card"><div class="kpi-sub">+ BARU</div><div class="kpi-value" style="color:#15803d;" x-text="katDiff?.jumlah_baru || 0"></div></div>
+          <div class="card"><div class="kpi-sub">~ BERUBAH</div><div class="kpi-value" style="color:#1d4ed8;" x-text="katDiff?.jumlah_berubah || 0"></div></div>
+          <div class="card"><div class="kpi-sub">= TIDAK BERUBAH</div><div class="kpi-value" x-text="katDiff?.jumlah_tidak_berubah || 0"></div></div>
+          <div class="card"><div class="kpi-sub">- HILANG DI FILE</div><div class="kpi-value" style="color:#c2410c;" x-text="katDiff?.jumlah_hilang_di_file || 0"></div></div>
+        </div>
+
+        <div x-show="(katDiff?.baru || []).length > 0" style="margin-bottom:0.75rem;">
+          <strong>Baris Baru:</strong>
+          <ul>
+            <template x-for="b in (katDiff?.baru || [])" :key="b.kode">
+              <li x-text="'[' + b.kategori_kode + '] ' + b.kode + ' — ' + b.nama"></li>
+            </template>
+          </ul>
+        </div>
+
+        <div x-show="(katDiff?.berubah || []).length > 0" style="margin-bottom:0.75rem;">
+          <strong>Baris Berubah:</strong>
+          <ul>
+            <template x-for="u in (katDiff?.berubah || [])" :key="u.kode">
+              <li>
+                <strong x-text="u.kode"></strong>:
+                <span x-text="u.perubahan.map(p => p.field + ': ' + p.lama + ' -> ' + p.baru).join('; ')"></span>
+              </li>
+            </template>
+          </ul>
+        </div>
+
+        <div class="form-group" style="margin-bottom:1rem;">
+          <label>Perlakuan sub-kategori di DB yang tidak ada di file:</label>
+          <select x-model="aksiHilangKat">
+            <option value="biarkan">Biarkan tetap aktif</option>
+            <option value="nonaktifkan">Nonaktifkan</option>
+          </select>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+          <button type="button" class="btn btn-outline" @click="showImportModal = false; katDiff = null">Batal</button>
+          <button type="button" class="btn btn-primary" @click="konfirmasiImportKat()">Konfirmasi &amp; Terapkan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function kategoriAdminPage() {
+  return {
+    tab: "pohon",
+    filter: { q: "", status: "semua" },
+    pohon: [],
+    wilayah: [],
+    logs: [],
+    dragKatIdx: null,
+
+    showKatModal: false,
+    katForm: { id: null, kode: "", nama: "", urutan: 1, aktif: true },
+    showSubModal: false,
+    subForm: { id: null, kategori_id: null, kode: "", topik: "", nama: "", ruang_lingkup: "", urutan: 1, bobot_peringatan: 1, prioritas: false, aktif: true },
+
+    showPindahModal: false,
+    pindahTarget: null,
+    tujuanKatId: null,
+
+    showMergeModal: false,
+    mergeSumber: null,
+    mergeTujuanId: "",
+    mergeEstimasi: null,
+
+    showImportModal: false,
+    katDiff: null,
+    aksiHilangKat: "biarkan",
+
+    init() { this.muatPohon(); },
+
+    async muatPohon() {
+      var p = new URLSearchParams();
+      if (this.filter.q) p.set("q", this.filter.q);
+      if (this.filter.status) p.set("status", this.filter.status);
+      try {
+        this.pohon = await window.apiFetch("/api/referensi/kategori?" + p.toString());
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    async muatWilayah() {
+      try { this.wilayah = await window.apiFetch("/api/referensi/wilayah"); }
+      catch (e) { window.showToast(e.message); }
+    },
+
+    async muatLog() {
+      try { this.logs = await window.apiFetch("/api/admin/referensi/log"); }
+      catch (e) { window.showToast(e.message); }
+    },
+
+    bukaModalKatBaru() {
+      this.katForm = { id: null, kode: "", nama: "", urutan: this.pohon.length + 1, aktif: true };
+      this.showKatModal = true;
+    },
+    bukaEditKat(k) {
+      this.katForm = { id: k.id, kode: k.kode, nama: k.nama, urutan: k.urutan, aktif: k.aktif };
+      this.showKatModal = true;
+    },
+    async simpanKat() {
+      try {
+        if (this.katForm.id) {
+          await window.apiFetch("/api/admin/kategori/" + this.katForm.id, {
+            method: "PUT",
+            json: { kode: this.katForm.kode, nama: this.katForm.nama, urutan: Number(this.katForm.urutan), aktif: this.katForm.aktif }
+          });
+        } else {
+          await window.apiFetch("/api/admin/kategori", {
+            method: "POST",
+            json: { kode: this.katForm.kode, nama: this.katForm.nama, urutan: Number(this.katForm.urutan) }
+          });
+        }
+        this.showKatModal = false;
+        window.showToast("Kategori disimpan");
+        this.muatPohon();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    async dropKategori(targetIdx) {
+      if (this.dragKatIdx === null || this.dragKatIdx === targetIdx) return;
+      var moved = this.pohon.splice(this.dragKatIdx, 1)[0];
+      this.pohon.splice(targetIdx, 0, moved);
+      this.dragKatIdx = null;
+      await this.simpanUrutanKat();
+    },
+    async geserKategori(idx, delta) {
+      var n = idx + delta;
+      if (n < 0 || n >= this.pohon.length) return;
+      var tmp = this.pohon[idx];
+      this.pohon[idx] = this.pohon[n];
+      this.pohon[n] = tmp;
+      await this.simpanUrutanKat();
+    },
+    async simpanUrutanKat() {
+      try {
+        await window.apiFetch("/api/admin/kategori/urutan", {
+          method: "PATCH",
+          json: { kategori_ids: this.pohon.map(k => k.id) }
+        });
+        this.muatPohon();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    async geserSub(kat, idx, delta) {
+      var n = idx + delta;
+      if (n < 0 || n >= kat.sub_kategori.length) return;
+      var tmp = kat.sub_kategori[idx];
+      kat.sub_kategori[idx] = kat.sub_kategori[n];
+      kat.sub_kategori[n] = tmp;
+      try {
+        await window.apiFetch("/api/admin/sub-kategori/urutan", {
+          method: "PATCH",
+          json: { kategori_id: kat.id, sub_kategori_ids: kat.sub_kategori.map(s => s.id) }
+        });
+        this.muatPohon();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    daftarTopikPadaBidang(katId) {
+      var k = this.pohon.find(x => Number(x.id) === Number(katId));
+      if (!k) return [];
+      return Array.from(new Set(k.sub_kategori.map(s => s.topik).filter(Boolean)));
+    },
+
+    bukaModalSubBaru(katId) {
+      var daftarTp = this.daftarTopikPadaBidang(katId);
+      this.subForm = { id: null, kategori_id: katId, kode: "", topik: daftarTp[0] || "", nama: "", ruang_lingkup: "", urutan: 1, bobot_peringatan: 1, prioritas: false, aktif: true };
+      this.showSubModal = true;
+    },
+    bukaEditSub(s) {
+      this.subForm = Object.assign({}, s);
+      this.showSubModal = true;
+    },
+    async simpanSub() {
+      try {
+        if (this.subForm.id) {
+          await window.apiFetch("/api/admin/sub-kategori/" + this.subForm.id, {
+            method: "PUT",
+            json: {
+              kode: this.subForm.kode,
+              topik: this.subForm.topik,
+              nama: this.subForm.nama,
+              ruang_lingkup: this.subForm.ruang_lingkup || "",
+              urutan: Number(this.subForm.urutan),
+              bobot_peringatan: Number(this.subForm.bobot_peringatan),
+              prioritas: Boolean(this.subForm.prioritas),
+              aktif: Boolean(this.subForm.aktif)
+            }
+          });
+        } else {
+          await window.apiFetch("/api/admin/sub-kategori", {
+            method: "POST",
+            json: {
+              kategori_id: Number(this.subForm.kategori_id),
+              kode: this.subForm.kode,
+              topik: this.subForm.topik,
+              nama: this.subForm.nama,
+              ruang_lingkup: this.subForm.ruang_lingkup || "",
+              bobot_peringatan: Number(this.subForm.bobot_peringatan),
+              prioritas: Boolean(this.subForm.prioritas)
+            }
+          });
+        }
+        this.showSubModal = false;
+        window.showToast("Sub topik disimpan");
+        this.muatPohon();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    async hapusSubPermanen(s) {
+      if (!confirm("Hapus permanen sub-kategori " + s.kode + " (belum pernah dipakai)?")) return;
+      try {
+        await window.apiFetch("/api/admin/sub-kategori/" + s.id, { method: "DELETE" });
+        window.showToast("Sub-kategori dihapus");
+        this.muatPohon();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    bukaPindah(s) {
+      this.pindahTarget = s;
+      this.tujuanKatId = s.kategori_id;
+      this.showPindahModal = true;
+    },
+    async eksekusiPindah() {
+      try {
+        await window.apiFetch("/api/admin/sub-kategori/" + this.pindahTarget.id + "/pindah", {
+          method: "POST",
+          json: { tujuan_kategori_id: Number(this.tujuanKatId) }
+        });
+        this.showPindahModal = false;
+        window.showToast("Sub-kategori berhasil dipindahkan");
+        this.muatPohon();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    semuaSubAktifSelainSumber() {
+      var sid = this.mergeSumber ? this.mergeSumber.id : -1;
+      return this.pohon.flatMap(k => k.sub_kategori).filter(s => s.aktif && s.id !== sid);
+    },
+    bukaMerge(s) {
+      this.mergeSumber = s;
+      this.mergeTujuanId = "";
+      this.mergeEstimasi = null;
+      this.showMergeModal = true;
+    },
+    async cekEstimasiMerge() {
+      if (!this.mergeTujuanId) { this.mergeEstimasi = null; return; }
+      try {
+        var est = await window.apiFetch("/api/admin/sub-kategori/" + this.mergeSumber.id + "/merge/estimasi", {
+          method: "POST",
+          json: { tujuan_sub_kategori_id: Number(this.mergeTujuanId) }
+        });
+        this.mergeEstimasi = est.estimasi_baris_isu;
+      } catch (e) { window.showToast(e.message); }
+    },
+    async eksekusiMerge() {
+      if (!confirm("Gabungkan " + this.mergeSumber.kode + " dan nonaktifkan sumbernya?")) return;
+      try {
+        var res = await window.apiFetch("/api/admin/sub-kategori/" + this.mergeSumber.id + "/merge", {
+          method: "POST",
+          json: { tujuan_sub_kategori_id: Number(this.mergeTujuanId) }
+        });
+        this.showMergeModal = false;
+        window.showToast("Merge selesai: " + res.total_dipindahkan + " isu dipindahkan");
+        this.muatPohon();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    async previewImportKat() {
+      var el = document.getElementById("kat-xlsx-input");
+      if (!el.files.length) return;
+      var fd = new FormData();
+      fd.append("file", el.files[0]);
+      try {
+        this.katDiff = await window.apiFetch("/api/admin/kategori/import/preview", { method: "POST", body: fd });
+      } catch (e) { window.showToast(e.message); }
+    },
+    async konfirmasiImportKat() {
+      try {
+        var res = await window.apiFetch("/api/admin/kategori/import/konfirmasi", {
+          method: "POST",
+          json: { batch_id: this.katDiff.batch_id, aksi_hilang: this.aksiHilangKat }
+        });
+        window.showToast("Import diterapkan: +" + res.sub_ditambah + " baru, ~" + res.sub_diubah + " diubah");
+        this.showImportModal = false;
+        this.katDiff = null;
+        this.muatPohon();
+      } catch (e) { window.showToast(e.message); }
+    },
+
+    async tambahAlias(wilId, evt) {
+      var input = evt.target.elements.alias;
+      try {
+        await window.apiFetch("/api/admin/wilayah/" + wilId + "/alias", {
+          method: "POST",
+          json: { alias: input.value }
+        });
+        input.value = "";
+        this.muatWilayah();
+      } catch (e) { window.showToast(e.message); }
+    },
+    async hapusAlias(aliasId) {
+      try {
+        await window.apiFetch("/api/admin/wilayah/alias/" + aliasId, { method: "DELETE" });
+        this.muatWilayah();
+      } catch (e) { window.showToast(e.message); }
+    }
+  };
+}
+</script>
+{% endblock %}
