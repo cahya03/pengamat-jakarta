@@ -623,11 +623,10 @@ async fn test_fase3_crud_isu_template_import_error_report_mapping_dan_rollback()
         .unwrap();
 }
 
-#[test]
-fn test_parse_laphar_whatsapp_contoh_nyata_ham_jaksel() {
+fn buat_referensi_wa_test() -> pengamat_jakarta::services::wa_parser::ReferensiWaParser {
     use pengamat_jakarta::models::referensi::{KategoriTreeDto, SubKategoriDto, WilayahAliasDto, WilayahDto};
     use pengamat_jakarta::services::seeder::TAKSONOMI_SATGAS_DEFAULT;
-    use pengamat_jakarta::services::wa_parser::{parse_teks_laphar_dengan_referensi, ReferensiWaParser};
+    use pengamat_jakarta::services::wa_parser::ReferensiWaParser;
     use pengamat_jakarta::services::wilayah_seed::{normalisasi_alias, WILAYAH_JADETABEK};
 
     let mut pohon_kategori = Vec::new();
@@ -690,10 +689,17 @@ fn test_parse_laphar_whatsapp_contoh_nyata_ham_jaksel() {
         })
         .collect();
 
-    let ref_data = ReferensiWaParser {
+    ReferensiWaParser {
         pohon_kategori,
         wilayah,
-    };
+    }
+}
+
+#[test]
+fn test_parse_laphar_whatsapp_contoh_nyata_ham_jaksel() {
+    use pengamat_jakarta::services::wa_parser::parse_teks_laphar_dengan_referensi;
+
+    let ref_data = buat_referensi_wa_test();
 
     let teks = "Diskusi Publik “Momentum Peringatan Hari Pembela HAM Internasional dan Hari HAM Internasional”.  Pada tanggal 10 Desember 2026 pukul 13.40 s.d. 15.55 WIB, di Resto Siang Malam, Tebet, Jaksel berlangsung diskusi publik tentang penguatan ruang sipil dan perlindungan pembela HAM, dihadiri 70 orang dengan narasumber Husein Ahmad (Imparsial), Teo Reffelsen (Komite Aksi Solidaritas untuk Munir/KASUM), Sunu Dyantoro (Aliansi Jurnalis Independen/AJI Indonesia), Media Askar Wahyudi (Celios Indonesia) dan Gustika Jusuf (Yayasan Bung Hatta).  Inti penyampaian para narasumber menekankan bahwa penguatan ruang sipil dan perlindungan pembela HAM di Indonesia masih menghadapi ancaman berupa intimidasi dan kekerasan terhadap aktivis, belum tuntasnya kasus pelanggaran HAM, militerisasi ranah sipil, tekanan terhadap kebebasan pers, serta menguatnya dominasi elite politik dan dinasti kekuasaan. Oleh karena itu, diperlukan penegakan hukum yang transparan, pengungkapan kasus HAM secara menyeluruh, pembatasan keterlibatan militer dalam urusan sipil, serta jaminan keamanan dan kebasan berekspresi bagi aktivis, jurnalis, dan masyarakat kritis guna menjaga demokrasi dan ruang sipil.";
     let today = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
@@ -747,4 +753,35 @@ fn test_parse_laphar_whatsapp_contoh_nyata_ham_jaksel() {
     assert_eq!(dup_items.len(), 2);
     assert!(dup_items[0].peringatan_duplikat.is_none());
     assert!(dup_items[1].peringatan_duplikat.is_some());
+}
+
+#[test]
+fn test_parse_laphar_unjuk_rasa_ocr_monas_jakpus() {
+    use pengamat_jakarta::services::wa_parser::parse_teks_laphar_dengan_referensi;
+
+    let ref_data = buat_referensi_wa_test();
+    let teks = "Unjuk rasa Aliansi Aktivis Jawa Barat di Jakpus. Pada\ntanggal 3 Desember 2026, di Silang Selatan Monas, JI. Medan\nMerdeka Selatan, Kec. Gambir/ Jakpus, dilaksanakan unjuk\nrasa oleh ‡100 orang dari Aliansi Aktivis Jawa Barat, dipimpin\nWanda Vindi Athoriq. Tuntutan: Meminta pengusutan dugaan\npraktik ijon proyek APBD/Indramayú, jual beli jabatan, serta\npenyimpangan dana BQS sebesar Rp56 miliar.";
+    let today = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+    let items = parse_teks_laphar_dengan_referensi(teks, today, &ref_data);
+
+    assert_eq!(items.len(), 1);
+    let it = &items[0];
+    assert_eq!(
+        it.isu_utama,
+        "Unjuk rasa Aliansi Aktivis Jawa Barat di Jakpus"
+    );
+    assert_eq!(it.tanggal, NaiveDate::from_ymd_opt(2026, 12, 3).unwrap());
+    assert!(it.tanggal_terdeteksi);
+    assert_eq!(it.wilayah_nama.as_deref(), Some("Jakarta Pusat"));
+    assert_eq!(
+        it.lokasi_detail.as_deref(),
+        Some("Silang Selatan Monas, JI. Medan Merdeka Selatan, Kec. Gambir/ Jakpus")
+    );
+    assert_eq!(it.jumlah_peserta, Some(100));
+    assert_eq!(it.organisasi, vec!["Aliansi Aktivis Jawa Barat"]);
+    assert_eq!(it.tokoh, vec!["Wanda Vindi Athoriq"]);
+    assert_eq!(it.kategori_kode.as_deref(), Some("SB"));
+    assert_eq!(it.topik.as_deref(), Some("SDM"));
+    assert_eq!(it.sub_kategori_kode.as_deref(), Some("SB08"));
+    assert_eq!(it.unsur.skor_kelengkapan, 6);
 }

@@ -88,6 +88,16 @@ const KECAMATAN_STRATEGIS_JADETABEK: &[(&str, &[&str])] = &[
             "sudirman",
             "cikini",
             "salemba",
+            "medan merdeka",
+            "silang monas",
+            "balai kota",
+            "balaikota",
+            "mahkamah konstitusi",
+            "gedung mk",
+            "sarinah",
+            "tugu tani",
+            "senayan",
+            "gbk",
         ],
     ),
     (
@@ -517,10 +527,10 @@ fn parse_satu_blok(
     referensi: &ReferensiWaParser,
 ) -> HasilParseWaItemDto {
     let clean_blok = normalisasi_spasi(blok);
-    let (isu_utama, ringkasan) = ekstrak_judul_dan_ringkasan(blok, &clean_blok);
+    let (isu_utama, ringkasan, narasi_inti) = ekstrak_judul_dan_ringkasan(blok, &clean_blok);
     let (tanggal, tanggal_terdeteksi, waktu_kejadian) = ekstrak_tanggal_dan_waktu(&clean_blok, today);
     let (lokasi_detail, wilayah_id, wilayah_nama) =
-        ekstrak_lokasi_dan_wilayah(blok, &clean_blok, referensi);
+        ekstrak_lokasi_dan_wilayah(blok, &narasi_inti, &clean_blok, referensi);
     let jumlah_peserta = ekstrak_jumlah_peserta(&clean_blok);
     let (tokoh, organisasi) = ekstrak_tokoh_dan_organisasi(&clean_blok, referensi);
 
@@ -578,32 +588,35 @@ fn parse_satu_blok(
     }
 }
 
-fn ekstrak_judul_dan_ringkasan(raw_blok: &str, clean_blok: &str) -> (String, String) {
+fn ekstrak_judul_dan_ringkasan(raw_blok: &str, clean_blok: &str) -> (String, String, String) {
     static RE_KV_JUDUL: OnceLock<Regex> = OnceLock::new();
     let re_kv = RE_KV_JUDUL
         .get_or_init(|| Regex::new(r"(?im)^\s*(?:isu\s*utama|judul|perihal)\s*[:=]\s*(.+)$").unwrap());
     if let Some(cap) = re_kv.captures(raw_blok) {
         let judul = normalisasi_spasi(cap.get(1).map(|m| m.as_str()).unwrap_or(""));
         if judul.len() >= 3 {
-            return (judul, clean_blok.to_string());
+            return (judul, clean_blok.to_string(), clean_blok.to_string());
         }
     }
 
     static RE_HEADLINE_PADA: OnceLock<Regex> = OnceLock::new();
     let re_head = RE_HEADLINE_PADA.get_or_init(|| {
         Regex::new(
-            r"(?is)^\s*(.+?)(?:\.\s+|\n+\s*)(Pada\s+(?:hari\s+\w+[,\s]+)?(?:tanggal\s+|tgl\.?\s+)?\d{1,2}\b.*)$",
+            r"(?is)^\s*(.+?)(?:\.\s*|\n+\s*)(Pada\s+(?:hari\s+\w+[,\s]+)?(?:tanggal\s+|tgl\.?\s+)?\d{1,2}\b.*)$",
         )
         .unwrap()
     });
-    if let Some(cap) = re_head.captures(clean_blok) {
+    if let Some(cap) = re_head
+        .captures(raw_blok.trim())
+        .or_else(|| re_head.captures(clean_blok))
+    {
         let head = normalisasi_spasi(cap.get(1).map(|m| m.as_str()).unwrap_or(""))
             .trim_end_matches('.')
             .trim()
             .to_string();
         let body = normalisasi_spasi(cap.get(2).map(|m| m.as_str()).unwrap_or(""));
-        if head.len() >= 5 && head.len() <= 300 {
-            return (head, body);
+        if head.len() >= 5 && head.len() <= 300 && !body.is_empty() {
+            return (head, body.clone(), body);
         }
     }
 
@@ -620,11 +633,11 @@ fn ekstrak_judul_dan_ringkasan(raw_blok: &str, clean_blok: &str) -> (String, Str
             let cap_first = first.to_uppercase().to_string();
             ev = format!("{cap_first}{}", &ev[first.len_utf8()..]);
         }
-        return (ev, clean_blok.to_string());
+        return (ev, clean_blok.to_string(), clean_blok.to_string());
     }
 
     let fallback_title: String = clean_blok.chars().take(120).collect();
-    (fallback_title, clean_blok.to_string())
+    (fallback_title, clean_blok.to_string(), clean_blok.to_string())
 }
 
 fn ekstrak_tanggal_dan_waktu(
@@ -723,6 +736,7 @@ fn bulan_indonesia_ke_angka(bulan: &str) -> Option<u32> {
 
 fn ekstrak_lokasi_dan_wilayah(
     raw_blok: &str,
+    narasi_inti: &str,
     clean_blok: &str,
     referensi: &ReferensiWaParser,
 ) -> (Option<String>, Option<i32>, Option<String>) {
@@ -734,20 +748,22 @@ fn ekstrak_lokasi_dan_wilayah(
         .get_or_init(|| Regex::new(r"(?im)^\s*(?:lokasi|tempat|tkp)\s*[:=]\s*(.+)$").unwrap());
     let re_nar = RE_NAR_LOK.get_or_init(|| {
         Regex::new(
-            r"(?i)(?:bertempat\s+di|berlokasi\s+di|,\s*di|\bdi)\s+([^.\n]{4,140}?)\s+(?:telah\s+)?(?:berlangsung|terjadi|dilaksanakan|digelar|diadakan|terpantau|ditemukan|berkumpul)\b",
+            r"(?i)(?:bertempat\s+di|berlokasi\s+di|,\s*di|\bdi)\s+((?:[^\n.]|\b(?:jl|ji|jln|kec|kel|kab|kota|adm|no|kav|gd|ged|lt|blok|rt|rw|kp|ds|km|dr|drs|ir|prof|jend|letjen|mayjen|brigjen|kol|kh|hj|st|pt|cv|rs|rsud|[a-z])\.\s*){4,220}?),?\s+(?:telah\s+|sedang\s+)?(?:berlangsung|terjadi|dilaksanakan|digelar|diadakan|terpantau|ditemukan|berkumpul|dilakukan)\b",
         )
         .unwrap()
     });
     let re_nar_alt = RE_NAR_LOK_ALT.get_or_init(|| {
         Regex::new(
-            r"(?i)(?:berlangsung|terjadi|dilaksanakan|digelar|diadakan)\s+(?:di|bertempat\s+di)\s+([^.\n]{4,140}?)(?:,?\s+(?:yang\s+dihadiri|dihadiri|dengan\s+narasumber|pada\s+pukul|pukul|pkl)|\.|\n|$)",
+            r"(?i)(?:berlangsung|terjadi|dilaksanakan|digelar|diadakan)\s+(?:di|bertempat\s+di)\s+((?:[^\n.]|\b(?:jl|ji|jln|kec|kel|kab|kota|adm|no|kav|gd|ged|lt|blok|rt|rw|kp|ds|km|dr|drs|ir|prof|jend|letjen|mayjen|brigjen|kol|kh|hj|st|pt|cv|rs|rsud|[a-z])\.\s*){4,220}?)(?:,?\s+(?:yang\s+dihadiri|dihadiri|dengan\s+narasumber|pada\s+pukul|pukul|pkl|oleh|dipimpin)|\.\s+(?-i:[A-Z])|\.\s*$|\n|$)",
         )
         .unwrap()
     });
 
     let lokasi_detail = re_kv
         .captures(raw_blok)
+        .or_else(|| re_nar.captures(narasi_inti))
         .or_else(|| re_nar.captures(clean_blok))
+        .or_else(|| re_nar_alt.captures(narasi_inti))
         .or_else(|| re_nar_alt.captures(clean_blok))
         .and_then(|cap| {
             let clean = normalisasi_spasi(cap.get(1).map(|m| m.as_str()).unwrap_or(""))
@@ -761,6 +777,14 @@ fn ekstrak_lokasi_dan_wilayah(
             }
         });
 
+    let norm_batas = |s: &str| -> String {
+        let replaced: String = s
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect();
+        normalisasi_alias(&replaced)
+    };
+
     let mut kandidat: Vec<(String, i32, String)> = Vec::new();
     let mut kode_to_wil: HashMap<&str, &WilayahDto> = HashMap::new();
     for w in &referensi.wilayah {
@@ -768,33 +792,28 @@ fn ekstrak_lokasi_dan_wilayah(
             continue;
         }
         kode_to_wil.insert(w.kode.as_str(), w);
-        kandidat.push((normalisasi_alias(&w.nama), w.id, w.nama.clone()));
+        kandidat.push((norm_batas(&w.nama), w.id, w.nama.clone()));
         for a in &w.aliases {
-            kandidat.push((normalisasi_alias(&a.alias), w.id, w.nama.clone()));
+            kandidat.push((norm_batas(&a.alias), w.id, w.nama.clone()));
         }
     }
     for (kode, kec_list) in KECAMATAN_STRATEGIS_JADETABEK {
         if let Some(w) = kode_to_wil.get(kode) {
             for kec in *kec_list {
-                kandidat.push((normalisasi_alias(kec), w.id, w.nama.clone()));
+                kandidat.push((norm_batas(kec), w.id, w.nama.clone()));
             }
         }
     }
     kandidat.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
 
     let cari_di_teks = |teks_src: &str| -> Option<(i32, String)> {
-        let padded = format!(" {} ", normalisasi_alias(teks_src));
+        let padded = format!(" {} ", norm_batas(teks_src));
         for (alias, id, nama) in &kandidat {
             if alias.len() < 3 {
                 continue;
             }
             let needle = format!(" {alias} ");
             if padded.contains(&needle) {
-                return Some((*id, nama.clone()));
-            }
-            // Cek juga batas koma/titik yang sudah menjadi spasi setelah normalisasi_alias atau akhiran tanda baca
-            let needle_comma = format!(" {alias},");
-            if padded.contains(&needle_comma) {
                 return Some((*id, nama.clone()));
             }
         }
@@ -804,6 +823,7 @@ fn ekstrak_lokasi_dan_wilayah(
     let wil_found = lokasi_detail
         .as_deref()
         .and_then(&cari_di_teks)
+        .or_else(|| cari_di_teks(narasi_inti))
         .or_else(|| cari_di_teks(clean_blok));
 
     match wil_found {
@@ -814,16 +834,25 @@ fn ekstrak_lokasi_dan_wilayah(
 
 fn ekstrak_jumlah_peserta(clean_blok: &str) -> Option<i32> {
     static RE_PESERTA: OnceLock<Regex> = OnceLock::new();
+    static RE_PESERTA_SIMBOL: OnceLock<Regex> = OnceLock::new();
     let re = RE_PESERTA.get_or_init(|| {
         Regex::new(
-            r"(?i)\b(?:dihadiri|diikuti|sekitar|sebanyak|berjumlah|massa(?:\s+sekitar)?|peserta(?:\s+sekitar)?)\s*(?:oleh\s*)?(?:±|\+/-|kurang\s+lebih|sekitar)?\s*(\d[\d.]*)\s*(?:orang|peserta|massa|buruh|mahasiswa|warga)\b",
+            r"(?i)\b(?:dihadiri|diikuti|sekitar|sebanyak|berjumlah|melibatkan|massa(?:\s+sekitar)?|peserta(?:\s+sekitar)?|oleh)\s*(?:oleh\s*)?(?:[±‡†~+]|\+/-|\+-|-\+|kurang\s+lebih|sekitar|kurleb|lk\.?)?\s*(\d[\d.]*)\s*(?:orang|peserta|massa|buruh|mahasiswa|siswa|pelajar|warga|aktivis|anggota|pengunjuk\s+rasa|demonstran|ojol|pengemudi)\b",
         )
         .unwrap()
     });
-    re.captures(clean_blok).and_then(|cap| {
-        let digits = cap[1].replace('.', "");
-        digits.parse::<i32>().ok()
-    })
+    let re_simbol = RE_PESERTA_SIMBOL.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:[±‡†~]|\+/-|\+-|-\+|\b(?:kurang\s+lebih|sekitar|kurleb|lk\.?)\s+)\s*(\d[\d.]*)\s*(?:orang|peserta|massa|buruh|mahasiswa|siswa|pelajar|warga|aktivis|anggota|pengunjuk\s+rasa|demonstran|ojol|pengemudi)\b",
+        )
+        .unwrap()
+    });
+    re.captures(clean_blok)
+        .or_else(|| re_simbol.captures(clean_blok))
+        .and_then(|cap| {
+            let digits = cap[1].replace('.', "");
+            digits.parse::<i32>().ok()
+        })
 }
 
 fn ekstrak_sumber(raw_blok: &str) -> Option<String> {
@@ -858,7 +887,7 @@ fn ekstrak_tokoh_dan_organisasi(
     });
     let re_role = RE_ROLE_CLAUSE.get_or_init(|| {
         Regex::new(
-            r"(?-i:(?i:\b(?:dengan\s+(?:narasumber|pembicara)|menghadirkan\s+(?:narasumber|pembicara)|(?:narasumber|pembicara|korlap|koordinator\s+lapangan|orator|penanggung\s+jawab|pimpinan\s+aksi)\s*:|dihadiri\s+oleh|dipimpin\s+oleh))\s+(?:[A-Z][^\n]+?))(?:\.\s+(?-i:[A-Z])|$)",
+            r"((?-i:(?i:\b(?:dengan\s+(?:narasumber|pembicara)|menghadirkan\s+(?:narasumber|pembicara)|(?:narasumber|pembicara|korlap|koordinator\s+(?:lapangan|aksi|umum)|orator|penanggung\s+jawab|pimpinan\s+aksi)\s*:?|dihadiri\s+oleh|dipimpin(?:\s+oleh)?\s*:?))\s+(?:[A-Z][^\n]+?)))(?:\.\s+(?-i:[A-Z])|;\s*(?i:tuntutan|inti)|$)",
         )
         .unwrap()
     });
@@ -889,7 +918,7 @@ fn ekstrak_tokoh_dan_organisasi(
         static RE_STRIP_INTRO: OnceLock<Regex> = OnceLock::new();
         let re_intro = RE_STRIP_INTRO.get_or_init(|| {
             Regex::new(
-                r"(?i)^(?:dengan\s+(?:narasumber|pembicara)|menghadirkan\s+(?:narasumber|pembicara)|(?:narasumber|pembicara|korlap|koordinator\s+lapangan|orator|penanggung\s+jawab|pimpinan\s+aksi)\s*:|dihadiri\s+oleh|dipimpin\s+oleh)\s*",
+                r"(?i)^(?:dengan\s+(?:narasumber|pembicara)|menghadirkan\s+(?:narasumber|pembicara)|(?:narasumber|pembicara|korlap|koordinator\s+(?:lapangan|aksi|umum)|orator|penanggung\s+jawab|pimpinan\s+aksi)\s*:?|dihadiri\s+oleh|dipimpin(?:\s+oleh)?\s*:?)\s*",
             )
             .unwrap()
         });
@@ -902,19 +931,30 @@ fn ekstrak_tokoh_dan_organisasi(
                     tokoh_raw.push(nama);
                 }
                 if org.len() >= 2 && !kode_non_organisasi(&org) {
-                    org_raw.push(org);
+                    tambah_org_unik(&mut org_raw, org);
                 }
             } else {
-                let nama = bersihkan_prefix_nama(&seg);
-                let kata_list: Vec<&str> = nama.split_whitespace().collect();
-                let semua_kapital = !kata_list.is_empty()
-                    && kata_list.len() <= 5
-                    && kata_list
-                        .iter()
-                        .all(|w| w.chars().next().is_some_and(|c| c.is_uppercase()));
-                if nama.len() >= 3 && semua_kapital && !bukan_nama_orang(&nama) && !nama.contains('(')
-                {
-                    tokoh_raw.push(nama);
+                // Pecah daftar nama dengan konjungsi " dan " bila tidak memiliki tanda kurung
+                static RE_DAN_NAMA: OnceLock<Regex> = OnceLock::new();
+                let re_dan_nama = RE_DAN_NAMA.get_or_init(|| Regex::new(r"(?i)\s+dan\s+").unwrap());
+                for sub_seg in re_dan_nama.split(&seg) {
+                    let nama = bersihkan_prefix_nama(sub_seg)
+                        .trim_end_matches('.')
+                        .trim()
+                        .to_string();
+                    let kata_list: Vec<&str> = nama.split_whitespace().collect();
+                    let semua_kapital = !kata_list.is_empty()
+                        && kata_list.len() <= 5
+                        && kata_list
+                            .iter()
+                            .all(|w| w.chars().next().is_some_and(|c| c.is_uppercase()));
+                    if nama.len() >= 3
+                        && semua_kapital
+                        && !bukan_nama_orang(&nama)
+                        && !nama.contains('(')
+                    {
+                        tokoh_raw.push(nama);
+                    }
                 }
             }
         }
@@ -930,7 +970,36 @@ fn ekstrak_tokoh_dan_organisasi(
         let org = bersihkan_prefix_jabatan(&cap[2]);
         if !bukan_nama_orang(&nama) && !kode_non_organisasi(&org) {
             tokoh_raw.push(nama);
-            org_raw.push(org);
+            tambah_org_unik(&mut org_raw, org);
+        }
+    }
+
+    // Ekstraksi organisasi naratif tanpa tanda kurung (pola `... dari <Org>` dan prefiks jenis organisasi)
+    static RE_ORG_DARI: OnceLock<Regex> = OnceLock::new();
+    let re_org_dari = RE_ORG_DARI.get_or_init(|| {
+        Regex::new(
+            r"(?-i:(?i:\b(?:orang|massa|peserta|aktivis|mahasiswa|buruh|warga|anggota|kelompok|gabungan|aksi|unjuk\s+rasa)\s+dari)\s+([A-Z0-9][A-Za-z0-9/&'’.-]*(?:\s+(?:(?:dan|untuk|&)\s+)?[A-Z0-9][A-Za-z0-9/&'’.-]*){0,7}))",
+        )
+        .unwrap()
+    });
+    for cap in re_org_dari.captures_iter(clean_blok) {
+        let org = bersihkan_kandidat_org(&cap[1]);
+        if org.len() >= 3 && !kode_non_organisasi(&org) && !bukan_nama_wilayah_saja(&org, referensi) {
+            tambah_org_unik(&mut org_raw, org);
+        }
+    }
+
+    static RE_ORG_PREFIX: OnceLock<Regex> = OnceLock::new();
+    let re_org_prefix = RE_ORG_PREFIX.get_or_init(|| {
+        Regex::new(
+            r"\b((?:Aliansi|Koalisi|Front|Serikat|Federasi|Konfederasi|Forum|Gerakan|Komite|Konsorsium|Himpunan|Ikatan|Persatuan|Kesatuan|Perhimpunan|Lembaga|Yayasan|Jaringan|Paguyuban|Barisan|Laskar|Majelis|Dewan|BEM|DEMA|SEMA|DPP|DPW|DPD|DPC|GMNI|HMI|PMII|IMM|KAMMI|GMKI|PMKRI|LMND|KSPI|FSPI|KASBI|FSPMI|SPSI|SBSI)\s+[A-Z0-9][A-Za-z0-9/&'’.-]*(?:\s+(?:(?:dan|untuk|&)\s+)?[A-Z0-9][A-Za-z0-9/&'’.-]*){0,7})",
+        )
+        .unwrap()
+    });
+    for cap in re_org_prefix.captures_iter(clean_blok) {
+        let org = bersihkan_kandidat_org(&cap[1]);
+        if org.len() >= 4 && !kode_non_organisasi(&org) {
+            tambah_org_unik(&mut org_raw, org);
         }
     }
 
@@ -950,12 +1019,7 @@ fn ekstrak_tokoh_dan_organisasi(
                     || text_lower.contains(&format!(" {kw_lower},"))
                     || text_lower.contains(&format!(" {kw_lower}."));
                 if matched {
-                    let sudah_tercakup = org_raw
-                        .iter()
-                        .any(|existing| existing.to_lowercase().contains(&kw_lower));
-                    if !sudah_tercakup {
-                        org_raw.push(kw_clean);
-                    }
+                    tambah_org_unik(&mut org_raw, kw_clean);
                 }
             }
         }
@@ -965,6 +1029,40 @@ fn ekstrak_tokoh_dan_organisasi(
         normalisasi_daftar_tokoh(&tokoh_raw),
         normalisasi_daftar_tokoh(&org_raw),
     )
+}
+
+fn bersihkan_kandidat_org(raw: &str) -> String {
+    normalisasi_spasi(raw)
+        .trim_matches([',', '.', ';', ':', '(', ')'])
+        .trim()
+        .to_string()
+}
+
+fn tambah_org_unik(org_raw: &mut Vec<String>, org_baru: String) {
+    let baru_lower = org_baru.to_lowercase();
+    if baru_lower.len() < 2 {
+        return;
+    }
+    if org_raw
+        .iter()
+        .any(|existing| existing.to_lowercase().contains(&baru_lower))
+    {
+        return;
+    }
+    // Jika org_baru lebih lengkap dari entri yang sudah ada, ganti yang lama
+    org_raw.retain(|existing| {
+        let ex_lower = existing.to_lowercase();
+        !baru_lower.contains(&ex_lower)
+    });
+    org_raw.push(org_baru);
+}
+
+fn bukan_nama_wilayah_saja(kandidat: &str, referensi: &ReferensiWaParser) -> bool {
+    let lower = normalisasi_spasi(kandidat).to_lowercase();
+    referensi
+        .wilayah
+        .iter()
+        .any(|w| w.nama.to_lowercase() == lower)
 }
 
 fn split_luar_kurung(input: &str) -> Vec<String> {
@@ -1047,11 +1145,20 @@ fn bersihkan_prefix_jabatan(raw: &str) -> String {
 
 fn bukan_nama_orang(nama: &str) -> bool {
     let lower = nama.to_lowercase();
+    let kata_terlarang_persis = [
+        "pada", "hari", "di", "ke", "dari", "oleh", "untuk", "yang", "dengan", "tuntutan",
+        "meminta", "mendesak", "orang", "massa", "peserta", "tiap", "aksi",
+    ];
+    if lower
+        .split_whitespace()
+        .any(|w| kata_terlarang_persis.contains(&w.trim_matches([',', '.', ';', ':'])))
+    {
+        return true;
+    }
+
     let kata_non_orang = [
         "diskusi",
         "publik",
-        "pada",
-        "hari",
         "undang",
         "peraturan",
         "resto",
@@ -1167,6 +1274,9 @@ fn klasifikasi_bidang_topik_sub(
             let sub_nama_lower = sub.nama.to_lowercase();
             if sub_nama_lower.len() >= 4 && full_lower.contains(&sub_nama_lower) {
                 score += 10;
+                if head_lower.contains(&sub_nama_lower) {
+                    score += 10;
+                }
             }
 
             if score > best_score {
@@ -1374,7 +1484,7 @@ fn bangun_unsur_bidiasibame(
     static RE_ME: OnceLock<Regex> = OnceLock::new();
     let re_me = RE_ME.get_or_init(|| {
         Regex::new(
-            r"(?i)\b((?:momentum|dalam\s+rangka|dipicu\s+oleh|diduga\s+dipicu|latar\s+belakang|menuntut|guna\s+menjaga|oleh\s+karena\s+itu|karena\s+(?:adanya|ancaman|kasus))[^.\n]{5,220})",
+            r"(?i)\b((?:tuntutan\s*:?|momentum|dalam\s+rangka|dipicu\s+oleh|diduga\s+dipicu|latar\s+belakang|menuntut|mendesak|meminta\s+(?:pengusutan|agar|pemerintah|aparat|kpk|pencabutan|pembatalan)|menolak|memprotes|guna\s+menjaga|oleh\s+karena\s+itu|karena\s+(?:adanya|ancaman|kasus))[^.\n]{5,220})",
         )
         .unwrap()
     });

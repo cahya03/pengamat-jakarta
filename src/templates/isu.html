@@ -154,7 +154,7 @@
             <select x-model="formKatId" @change="onFormKatChange()" required>
               <option value="">-- Pilih Bidang --</option>
               <template x-for="k in pohonKategoriAktif" :key="k.id">
-                <option :value="String(k.id)" x-text="k.kode + ' — ' + k.nama"></option>
+                <option :value="String(k.id)" :selected="String(k.id) === String(formKatId)" x-text="k.kode + ' — ' + k.nama"></option>
               </template>
             </select>
           </div>
@@ -163,7 +163,7 @@
             <select x-model="formTopik" @change="onFormTopikChange()" required>
               <option value="">-- Pilih Topik --</option>
               <template x-for="tp in formTopikOptions()" :key="tp">
-                <option :value="tp" x-text="tp"></option>
+                <option :value="tp" :selected="tp === formTopik" x-text="tp"></option>
               </template>
             </select>
           </div>
@@ -172,7 +172,7 @@
             <select x-model="form.sub_kategori_id" required>
               <option value="">-- Pilih Sub Topik --</option>
               <template x-for="s in formSubOptions()" :key="s.id">
-                <option :value="String(s.id)" x-text="s.kode + ' — ' + s.nama"></option>
+                <option :value="String(s.id)" :selected="String(s.id) === String(form.sub_kategori_id)" x-text="s.kode + ' — ' + s.nama"></option>
               </template>
             </select>
           </div>
@@ -260,6 +260,15 @@
             <button type="button" class="btn btn-sm btn-outline" style="background:#fff;color:#b91c1c;" @click="waItems.splice(idx, 1)">Hapus Duplikat Ini</button>
           </div>
 
+          <div style="display:flex;gap:0.35rem;flex-wrap:wrap;margin-bottom:0.65rem;font-size:0.75rem;">
+            <span class="badge" :class="it.unsur.bi ? 'badge-NORMAL' : 'badge-WASPADA'" :title="it.unsur.bi || 'Belum ada'" x-text="'BI: ' + (it.unsur.bi || '-')"></span>
+            <span class="badge" :class="it.unsur.di ? 'badge-NORMAL' : 'badge-WASPADA'" :title="it.unsur.di || 'Belum ada'" x-text="'DI: ' + (it.unsur.di ? it.unsur.di.slice(0, 42) + (it.unsur.di.length > 42 ? '…' : '') : '-')"></span>
+            <span class="badge" :class="it.unsur.a ? 'badge-NORMAL' : 'badge-WASPADA'" :title="it.unsur.a || 'Belum ada'" x-text="'A: ' + (it.unsur.a ? 'Ada' : '-')"></span>
+            <span class="badge" :class="it.unsur.si ? 'badge-NORMAL' : 'badge-WASPADA'" :title="it.unsur.si || 'Belum ada'" x-text="'SI: ' + (it.unsur.si ? it.unsur.si.slice(0, 40) + (it.unsur.si.length > 40 ? '…' : '') : '-')"></span>
+            <span class="badge" :class="it.unsur.ba ? 'badge-NORMAL' : 'badge-WASPADA'" :title="it.unsur.ba || 'Belum ada'" x-text="'BA: ' + (it.unsur.ba ? it.unsur.ba.slice(0, 36) + (it.unsur.ba.length > 36 ? '…' : '') : '-')"></span>
+            <span class="badge" :class="it.unsur.me ? 'badge-NORMAL' : 'badge-WASPADA'" :title="it.unsur.me || 'Belum ada'" x-text="'ME: ' + (it.unsur.me ? it.unsur.me.slice(0, 42) + (it.unsur.me.length > 42 ? '…' : '') : '-')"></span>
+          </div>
+
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.6rem;margin-bottom:0.6rem;">
             <div class="form-group">
               <label>Tanggal *</label>
@@ -282,7 +291,7 @@
                 <option value="">-- Pilih Wilayah --</option>
                 {% for w in wilayah_list %}
                 {% if w.aktif %}
-                <option value="{{ w.id }}">{{ w.nama }}</option>
+                <option value="{{ w.id }}" :selected="'{{ w.id }}' === String(it.wilayah_id)">{{ w.nama }}</option>
                 {% endif %}
                 {% endfor %}
               </select>
@@ -299,7 +308,7 @@
               <select x-model="it.kategori_id" @change="it.topik = ''; it.sub_kategori_id = '';" required>
                 <option value="">-- Pilih Bidang --</option>
                 <template x-for="k in pohonKategoriAktif" :key="k.id">
-                  <option :value="String(k.id)" x-text="k.kode + ' — ' + k.nama"></option>
+                  <option :value="String(k.id)" :selected="String(k.id) === String(it.kategori_id)" x-text="k.kode + ' — ' + k.nama"></option>
                 </template>
               </select>
             </div>
@@ -308,7 +317,7 @@
               <select x-model="it.topik" @change="it.sub_kategori_id = '';" required>
                 <option value="">-- Pilih Topik --</option>
                 <template x-for="tp in waTopikOptions(it.kategori_id)" :key="tp">
-                  <option :value="tp" x-text="tp"></option>
+                  <option :value="tp" :selected="tp === it.topik" x-text="tp"></option>
                 </template>
               </select>
             </div>
@@ -317,7 +326,7 @@
               <select x-model="it.sub_kategori_id" required>
                 <option value="">-- Pilih Sub Topik --</option>
                 <template x-for="s in waSubOptions(it.kategori_id, it.topik)" :key="s.id">
-                  <option :value="String(s.id)" x-text="s.kode + ' — ' + s.nama"></option>
+                  <option :value="String(s.id)" :selected="String(s.id) === String(it.sub_kategori_id)" x-text="s.kode + ' — ' + s.nama"></option>
                 </template>
               </select>
             </div>
