@@ -1,6 +1,6 @@
 use crate::config::AppConfig;
 use crate::models::peringatan::PeringatanSseEvent;
-use crate::models::referensi::{KategoriRow, WilayahDto};
+use crate::models::referensi::{KategoriRow, KategoriTreeDto, WilayahDto};
 use jsonwebtoken::jwk::JwkSet;
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -31,6 +31,8 @@ pub struct CachedProfil {
 pub struct CachedSsrReferensi {
     pub kategori_aktif: Vec<KategoriRow>,
     pub wilayah_list: Vec<WilayahDto>,
+    pub pohon_kategori: Vec<KategoriTreeDto>,
+    pub pohon_kategori_aktif: Vec<KategoriTreeDto>,
     pub cached_at: Instant,
 }
 

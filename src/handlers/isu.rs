@@ -5,7 +5,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::isu::{BuatIsuReq, FilterIsuQuery, SimpanBatchIsuReq, UbahIsuReq};
 use crate::services::agregasi::refresh_agregasi_rentang;
 use crate::services::early_warning::picu_fast_track_isu_kritis;
-use crate::services::wa_parser::parse_pesan_wa;
+use crate::services::wa_parser::parse_pesan_wa_lengkap;
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
@@ -107,8 +107,12 @@ pub async fn parse_wa_isu(
     State(state): State<AppState>,
     Json(req): Json<ParseWaReq>,
 ) -> AppResult<impl IntoResponse> {
-    let items = parse_pesan_wa(&state.pool, &user, &req.teks).await?;
-    Ok(Json(json!({ "items": items })))
+    let (items, pohon_kategori_aktif) =
+        parse_pesan_wa_lengkap(&state.pool, &user, &req.teks).await?;
+    Ok(Json(json!({
+        "items": items,
+        "pohon_kategori_aktif": pohon_kategori_aktif
+    })))
 }
 
 pub async fn simpan_batch_isu(

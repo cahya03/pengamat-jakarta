@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 
 {% block content %}
-<div x-data="isuPage()" x-init="init()">
+<div x-data="isuPage()">
   <div class="page-header">
     <div>
       <h1>Data Isu Strategis Jadetabek</h1>
@@ -45,29 +45,35 @@
       </div>
       <div class="form-group">
         <label>Bidang</label>
-        <select name="kategori_id" x-model="filterKatId" @change="filterTopik = ''">
+        <select name="kategori_id"
+          x-effect="$el.value = String(filterKatId || '')"
+          @change="filterKatId = $event.target.value; filterTopik = ''; filterSubId = ''">
           <option value="">Semua Bidang</option>
-          <template x-for="k in pohonKategori" :key="k.id">
-            <option :value="k.id" x-text="k.kode + ' — ' + k.nama"></option>
-          </template>
+          {% for k in pohon_kategori %}
+          <option value="{{ k.id }}">{{ k.kode }} — {{ k.nama }}</option>
+          {% endfor %}
         </select>
       </div>
       <div class="form-group">
         <label>Topik</label>
-        <select name="topik" x-model="filterTopik">
+        <select name="topik"
+          x-effect="syncSelect($el, filterTopikSelectOptions(), filterTopik, 'Semua Topik')"
+          @change="filterTopik = $event.target.value; filterSubId = ''">
           <option value="">Semua Topik</option>
-          <template x-for="tp in filterTopikOptions()" :key="tp">
-            <option :value="tp" x-text="tp"></option>
-          </template>
+          {% for tp in topik_semua_list %}
+          <option value="{{ tp }}">{{ tp }}</option>
+          {% endfor %}
         </select>
       </div>
       <div class="form-group">
         <label>Sub Topik</label>
-        <select name="sub_kategori_id">
+        <select name="sub_kategori_id"
+          x-effect="syncSelect($el, filterSubSelectOptions(), filterSubId, 'Semua Sub Topik')"
+          @change="filterSubId = $event.target.value">
           <option value="">Semua Sub Topik</option>
-          <template x-for="s in filterSubOptions()" :key="s.id">
-            <option :value="s.id" x-text="s.kode + ' — ' + s.nama"></option>
-          </template>
+          {% for s in sub_topik_semua_list %}
+          <option value="{{ s.id }}">{{ s.kode }} — {{ s.nama }}</option>
+          {% endfor %}
         </select>
       </div>
       <div class="form-group">
@@ -151,29 +157,38 @@
         <div style="display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:0.75rem;">
           <div class="form-group">
             <label>Bidang *</label>
-            <select x-model="formKatId" @change="onFormKatChange()" required>
+            <select
+              x-effect="$el.value = String(formKatId || '')"
+              @change="formKatId = $event.target.value; onFormKatChange()"
+              required>
               <option value="">-- Pilih Bidang --</option>
-              <template x-for="k in pohonKategoriAktif" :key="k.id">
-                <option :value="String(k.id)" :selected="String(k.id) === String(formKatId)" x-text="k.kode + ' — ' + k.nama"></option>
-              </template>
+              {% for k in pohon_kategori_aktif %}
+              <option value="{{ k.id }}">{{ k.kode }} — {{ k.nama }}</option>
+              {% endfor %}
             </select>
           </div>
           <div class="form-group">
             <label>Topik *</label>
-            <select x-model="formTopik" @change="onFormTopikChange()" required>
+            <select
+              x-effect="syncSelect($el, formTopikSelectOptions(), formTopik, '-- Pilih Topik --')"
+              @change="onFormTopikChange($event.target.value)"
+              required>
               <option value="">-- Pilih Topik --</option>
-              <template x-for="tp in formTopikOptions()" :key="tp">
-                <option :value="tp" :selected="tp === formTopik" x-text="tp"></option>
-              </template>
+              {% for tp in topik_aktif_list %}
+              <option value="{{ tp }}">{{ tp }}</option>
+              {% endfor %}
             </select>
           </div>
           <div class="form-group">
             <label>Sub Topik *</label>
-            <select x-model="form.sub_kategori_id" required>
+            <select
+              x-effect="syncSelect($el, formSubSelectOptions(), form.sub_kategori_id, '-- Pilih Sub Topik --')"
+              @change="onFormSubChange($event.target.value)"
+              required>
               <option value="">-- Pilih Sub Topik --</option>
-              <template x-for="s in formSubOptions()" :key="s.id">
-                <option :value="String(s.id)" :selected="String(s.id) === String(form.sub_kategori_id)" x-text="s.kode + ' — ' + s.nama"></option>
-              </template>
+              {% for s in sub_topik_aktif_list %}
+              <option value="{{ s.id }}">{{ s.kode }} — {{ s.nama }}</option>
+              {% endfor %}
             </select>
           </div>
         </div>
@@ -227,8 +242,11 @@
   <!-- Modal Input Laphar / WhatsApp -->
   <div x-cloak x-show="showWaModal" class="modal-backdrop">
     <div class="modal-box" style="max-width:860px;max-height:92vh;overflow-y:auto;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
-        <h2 style="margin:0;">Input Laphar / Pesan WhatsApp (Ekstraksi Otomatis)</h2>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.75rem;">
+        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <h2 style="margin:0;">Input Laphar / Pesan WhatsApp (Ekstraksi Otomatis)</h2>
+          <span class="badge badge-muted">{{ pohon_kategori_aktif.len() }} Bidang &bull; {{ sub_topik_aktif_list.len() }} Sub Topik Aktif</span>
+        </div>
         <button type="button" class="btn btn-sm btn-outline" @click="showWaModal = false">&times;</button>
       </div>
       <div class="form-group" style="margin-bottom:0.75rem;">
@@ -287,11 +305,14 @@
           <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:0.6rem;margin-bottom:0.6rem;">
             <div class="form-group">
               <label>Kabupaten/Kota *</label>
-              <select x-model="it.wilayah_id" required>
+              <select
+                x-effect="$el.value = String(it.wilayah_id || '')"
+                @change="it.wilayah_id = $event.target.value"
+                required>
                 <option value="">-- Pilih Wilayah --</option>
                 {% for w in wilayah_list %}
                 {% if w.aktif %}
-                <option value="{{ w.id }}" :selected="'{{ w.id }}' === String(it.wilayah_id)">{{ w.nama }}</option>
+                <option value="{{ w.id }}">{{ w.nama }}</option>
                 {% endif %}
                 {% endfor %}
               </select>
@@ -305,29 +326,38 @@
           <div style="display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:0.6rem;margin-bottom:0.6rem;">
             <div class="form-group">
               <label>Bidang *</label>
-              <select x-model="it.kategori_id" @change="it.topik = ''; it.sub_kategori_id = '';" required>
+              <select
+                x-effect="$el.value = String(it.kategori_id || '')"
+                @change="onWaBidangChange(it, $event.target.value)"
+                required>
                 <option value="">-- Pilih Bidang --</option>
-                <template x-for="k in pohonKategoriAktif" :key="k.id">
-                  <option :value="String(k.id)" :selected="String(k.id) === String(it.kategori_id)" x-text="k.kode + ' — ' + k.nama"></option>
-                </template>
+                {% for k in pohon_kategori_aktif %}
+                <option value="{{ k.id }}">{{ k.kode }} — {{ k.nama }}</option>
+                {% endfor %}
               </select>
             </div>
             <div class="form-group">
               <label>Topik *</label>
-              <select x-model="it.topik" @change="it.sub_kategori_id = '';" required>
+              <select
+                x-effect="syncSelect($el, waTopikSelectOptions(it.kategori_id), it.topik, '-- Pilih Topik --')"
+                @change="onWaTopikChange(it, $event.target.value)"
+                required>
                 <option value="">-- Pilih Topik --</option>
-                <template x-for="tp in waTopikOptions(it.kategori_id)" :key="tp">
-                  <option :value="tp" :selected="tp === it.topik" x-text="tp"></option>
-                </template>
+                {% for tp in topik_aktif_list %}
+                <option value="{{ tp }}">{{ tp }}</option>
+                {% endfor %}
               </select>
             </div>
             <div class="form-group">
               <label>Sub Topik *</label>
-              <select x-model="it.sub_kategori_id" required>
+              <select
+                x-effect="syncSelect($el, waSubSelectOptions(it.kategori_id, it.topik), it.sub_kategori_id, '-- Pilih Sub Topik --')"
+                @change="onWaSubChange(it, $event.target.value)"
+                required>
                 <option value="">-- Pilih Sub Topik --</option>
-                <template x-for="s in waSubOptions(it.kategori_id, it.topik)" :key="s.id">
-                  <option :value="String(s.id)" :selected="String(s.id) === String(it.sub_kategori_id)" x-text="s.kode + ' — ' + s.nama"></option>
-                </template>
+                {% for s in sub_topik_aktif_list %}
+                <option value="{{ s.id }}">{{ s.kode }} — {{ s.nama }}</option>
+                {% endfor %}
               </select>
             </div>
           </div>
@@ -386,10 +416,11 @@
 <script>
 function isuPage() {
   return {
-    pohonKategori: [],
-    pohonKategoriAktif: [],
+    pohonKategori: {{ pohon_kategori_json|safe }},
+    pohonKategoriAktif: {{ pohon_kategori_aktif_json|safe }},
     filterKatId: "",
     filterTopik: "",
+    filterSubId: "",
     showModal: false,
     showWaModal: false,
     waTeks: "",
@@ -414,14 +445,25 @@ function isuPage() {
       tingkat_ancaman: ""
     },
 
-    async init() {
-      var self = this;
+    async pastikanReferensiKategori() {
+      if (this.pohonKategori.length > 0 && this.pohonKategoriAktif.length > 0) {
+        return;
+      }
       try {
-        this.pohonKategori = await window.apiFetch("/api/referensi/kategori");
-        this.pohonKategoriAktif = await window.apiFetch("/api/referensi/kategori?status=aktif");
+        if (this.pohonKategori.length === 0) {
+          this.pohonKategori = await window.apiFetch("/api/referensi/kategori");
+        }
+        if (this.pohonKategoriAktif.length === 0) {
+          this.pohonKategoriAktif = await window.apiFetch("/api/referensi/kategori?status=aktif");
+        }
       } catch (e) {
         window.showToast(e.message);
       }
+    },
+
+    async init() {
+      var self = this;
+      await this.pastikanReferensiKategori();
 
       window.bukaEditIsu = async function (no) {
         try {
@@ -472,11 +514,55 @@ function isuPage() {
       };
     },
 
+    syncSelect(el, options, currentVal, placeholder) {
+      if (!el) return;
+      var list = Array.isArray(options) ? options : [];
+      var target = (currentVal !== undefined && currentVal !== null) ? String(currentVal) : "";
+      if (list.length === 0) {
+        if (el.value !== target) {
+          el.value = target;
+        }
+        return;
+      }
+      var sig = placeholder + "\n" + list.map(function (o) {
+        return String(o.value) + "::" + String(o.label);
+      }).join("\n");
+      if (el._optSig !== sig) {
+        el._optSig = sig;
+        el.innerHTML = "";
+        el.add(new Option(placeholder, ""));
+        for (var i = 0; i < list.length; i++) {
+          el.add(new Option(String(list[i].label), String(list[i].value)));
+        }
+      }
+      if (el.value !== target) {
+        el.value = target;
+      }
+    },
+
+    bidangFilterSelectOptions() {
+      return this.pohonKategori.map(function (k) {
+        return { value: String(k.id), label: k.kode + " — " + k.nama };
+      });
+    },
+
+    bidangAktifSelectOptions() {
+      return this.pohonKategoriAktif.map(function (k) {
+        return { value: String(k.id), label: k.kode + " — " + k.nama };
+      });
+    },
+
     filterTopikOptions() {
       var list = !this.filterKatId
         ? this.pohonKategori.flatMap(k => k.sub_kategori)
         : ((this.pohonKategori.find(x => String(x.id) === String(this.filterKatId)) || {}).sub_kategori || []);
       return Array.from(new Set(list.map(s => s.topik).filter(Boolean)));
+    },
+
+    filterTopikSelectOptions() {
+      return this.filterTopikOptions().map(function (tp) {
+        return { value: tp, label: tp };
+      });
     },
 
     filterSubOptions() {
@@ -489,17 +575,30 @@ function isuPage() {
       return list;
     },
 
+    filterSubSelectOptions() {
+      return this.filterSubOptions().map(function (s) {
+        return { value: String(s.id), label: s.kode + " — " + s.nama };
+      });
+    },
+
     formTopikOptions() {
-      var k = this.pohonKategoriAktif.find(x => String(x.id) === String(this.formKatId));
-      if (!k) return [];
-      return Array.from(new Set(k.sub_kategori.map(s => s.topik).filter(Boolean)));
+      return this.waTopikOptions(this.formKatId);
+    },
+
+    formTopikSelectOptions() {
+      return this.formTopikOptions().map(function (tp) {
+        return { value: tp, label: tp };
+      });
     },
 
     formSubOptions() {
-      var k = this.pohonKategoriAktif.find(x => String(x.id) === String(this.formKatId));
-      if (!k) return [];
-      if (!this.formTopik) return k.sub_kategori;
-      return k.sub_kategori.filter(s => s.topik === this.formTopik);
+      return this.waSubOptions(this.formKatId, this.formTopik);
+    },
+
+    formSubSelectOptions() {
+      return this.formSubOptions().map(function (s) {
+        return { value: String(s.id), label: s.kode + " — " + s.nama };
+      });
     },
 
     onFormKatChange() {
@@ -507,11 +606,34 @@ function isuPage() {
       this.form.sub_kategori_id = "";
     },
 
-    onFormTopikChange() {
+    onFormTopikChange(val) {
+      if (val !== undefined) this.formTopik = val;
       this.form.sub_kategori_id = "";
+      if (!this.formKatId && this.formTopik) {
+        var foundKat = this.pohonKategoriAktif.find(k =>
+          k.sub_kategori.some(s => s.topik === this.formTopik)
+        );
+        if (foundKat) this.formKatId = String(foundKat.id);
+      }
     },
 
-    bukaModalBaru() {
+    onFormSubChange(val) {
+      this.form.sub_kategori_id = val || "";
+      if (this.form.sub_kategori_id) {
+        for (var i = 0; i < this.pohonKategoriAktif.length; i++) {
+          var k = this.pohonKategoriAktif[i];
+          var sub = k.sub_kategori.find(s => String(s.id) === String(this.form.sub_kategori_id));
+          if (sub) {
+            this.formKatId = String(k.id);
+            this.formTopik = sub.topik || "";
+            break;
+          }
+        }
+      }
+    },
+
+    async bukaModalBaru() {
+      await this.pastikanReferensiKategori();
       this.editNo = null;
       this.formKatId = "";
       this.formTopik = "";
@@ -532,32 +654,85 @@ function isuPage() {
       this.showModal = true;
     },
 
-    bukaModalWa() {
+    async bukaModalWa() {
+      await this.pastikanReferensiKategori();
       this.waTeks = "";
       this.waItems = [];
       this.showWaModal = true;
     },
 
     waTopikOptions(katId) {
-      var k = this.pohonKategoriAktif.find(x => String(x.id) === String(katId));
-      if (!k) return [];
-      return Array.from(new Set(k.sub_kategori.map(s => s.topik).filter(Boolean)));
+      var list = !katId
+        ? this.pohonKategoriAktif.flatMap(k => k.sub_kategori || [])
+        : ((this.pohonKategoriAktif.find(x => String(x.id) === String(katId)) || {}).sub_kategori || []);
+      return Array.from(new Set(list.map(s => s.topik).filter(Boolean)));
+    },
+
+    waTopikSelectOptions(katId) {
+      return this.waTopikOptions(katId).map(function (tp) {
+        return { value: tp, label: tp };
+      });
     },
 
     waSubOptions(katId, topik) {
-      var k = this.pohonKategoriAktif.find(x => String(x.id) === String(katId));
-      if (!k) return [];
-      if (!topik) return k.sub_kategori;
-      return k.sub_kategori.filter(s => s.topik === topik);
+      var list = !katId
+        ? this.pohonKategoriAktif.flatMap(k => k.sub_kategori || [])
+        : ((this.pohonKategoriAktif.find(x => String(x.id) === String(katId)) || {}).sub_kategori || []);
+      if (topik) {
+        list = list.filter(s => s.topik === topik);
+      }
+      return list;
+    },
+
+    waSubSelectOptions(katId, topik) {
+      return this.waSubOptions(katId, topik).map(function (s) {
+        return { value: String(s.id), label: s.kode + " — " + s.nama };
+      });
+    },
+
+    onWaBidangChange(it, val) {
+      it.kategori_id = val || "";
+      it.topik = "";
+      it.sub_kategori_id = "";
+    },
+
+    onWaTopikChange(it, val) {
+      it.topik = val || "";
+      it.sub_kategori_id = "";
+      if (!it.kategori_id && it.topik) {
+        var foundKat = this.pohonKategoriAktif.find(k =>
+          (k.sub_kategori || []).some(s => s.topik === it.topik)
+        );
+        if (foundKat) it.kategori_id = String(foundKat.id);
+      }
+    },
+
+    onWaSubChange(it, val) {
+      it.sub_kategori_id = val || "";
+      if (it.sub_kategori_id) {
+        for (var i = 0; i < this.pohonKategoriAktif.length; i++) {
+          var k = this.pohonKategoriAktif[i];
+          var sub = (k.sub_kategori || []).find(s => String(s.id) === String(it.sub_kategori_id));
+          if (sub) {
+            it.kategori_id = String(k.id);
+            it.topik = sub.topik || "";
+            break;
+          }
+        }
+      }
     },
 
     async ekstrakWa() {
       this.waLoading = true;
       try {
+        await this.pastikanReferensiKategori();
         var res = await window.apiFetch("/api/isu/parse-wa", {
           method: "POST",
           json: { teks: this.waTeks }
         });
+        if (Array.isArray(res.pohon_kategori_aktif) && res.pohon_kategori_aktif.length > 0) {
+          this.pohonKategoriAktif = res.pohon_kategori_aktif;
+        }
         this.waItems = (res.items || []).map(function (it) {
           return {
             tanggal: it.tanggal,

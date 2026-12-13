@@ -6,12 +6,12 @@ use crate::error::{AppError, AppResult};
 use crate::handlers::auth::tukar_refresh_token_supabase;
 use crate::models::isu::{FilterIsuQuery, IsuViewDto};
 use crate::models::peringatan::RingkasanEksekutifHarianDto;
-use crate::models::referensi::{KategoriRow, WilayahDto};
+use crate::models::referensi::{KategoriRow, KategoriTreeDto, SubKategoriDto, WilayahDto};
 use crate::services::early_warning::ambil_ringkasan_eksekutif_harian;
 use crate::state::{AppState, CachedSsrReferensi};
 use askama::Template;
 use axum::extract::{Query, State};
-use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use chrono::{Duration, NaiveDate, Utc};
@@ -58,6 +58,14 @@ struct IsuPageTemplate {
     is_admin: bool,
     default_sampai: String,
     wilayah_list: Vec<WilayahDto>,
+    pohon_kategori: Vec<KategoriTreeDto>,
+    pohon_kategori_aktif: Vec<KategoriTreeDto>,
+    topik_semua_list: Vec<String>,
+    topik_aktif_list: Vec<String>,
+    sub_topik_semua_list: Vec<SubKategoriDto>,
+    sub_topik_aktif_list: Vec<SubKategoriDto>,
+    pohon_kategori_json: String,
+    pohon_kategori_aktif_json: String,
     q_dari: String,
     q_sampai: String,
     q_wilayah_id: i32,
@@ -174,65 +182,169 @@ fn ekstrak_cookie_val_headers(headers: &HeaderMap, key: &str) -> Option<String> 
     None
 }
 
-async fn coba_muat_user(state: &AppState, headers: &HeaderMap) -> Option<CurrentUser> {
+struct RefreshedSesi {
+    access_token: String,
+    refresh_token: Option<String>,
+    max_age: i64,
+}
+
+async fn coba_muat_user(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Option<(CurrentUser, Option<RefreshedSesi>)> {
     if let Some(token) = ekstrak_token_headers(headers) {
         if let Ok(u) = verifikasi_jwt_dan_muat_user(state, &token).await {
-            return Some(u);
+            return Some((u, None));
         }
     }
     // Fallback auto-refresh via sb_refresh_token jika access_token hilang/kedaluwarsa
     let rt = ekstrak_cookie_val_headers(headers, "sb_refresh_token")?;
-    tukar_refresh_token_supabase(state, &rt)
-        .await
-        .ok()
-        .map(|(u, _, _, _)| u)
+    let (u, new_access, new_rt, max_age) = tukar_refresh_token_supabase(state, &rt).await.ok()?;
+    Some((
+        u,
+        Some(RefreshedSesi {
+            access_token: new_access,
+            refresh_token: new_rt,
+            max_age,
+        }),
+    ))
 }
 
 async fn ambil_ssr_referensi_cached(
     state: &AppState,
     user: &CurrentUser,
-) -> AppResult<(Vec<KategoriRow>, Vec<WilayahDto>)> {
+) -> AppResult<CachedSsrReferensi> {
     const SSR_REF_TTL: std::time::Duration = std::time::Duration::from_secs(60);
     {
         let guard = state.ssr_ref_cache.read().await;
         if let Some(cached) = guard.as_ref() {
             if cached.cached_at.elapsed() < SSR_REF_TTL {
-                return Ok((cached.kategori_aktif.clone(), cached.wilayah_list.clone()));
+                return Ok(cached.clone());
             }
         }
     }
 
     let mut tx = begin_rls_tx(&state.pool, user.id, user.role.as_str()).await?;
-    let wilayah_list = referensi_repo::ambil_daftar_wilayah(&mut tx).await?;
-    let kategori_aktif = sqlx::query_as::<_, KategoriRow>(
+    let mut wilayah_list = referensi_repo::ambil_daftar_wilayah(&mut tx).await?;
+    let mut kategori_aktif = sqlx::query_as::<_, KategoriRow>(
         "SELECT id, kode, nama, urutan, aktif FROM public.ref_kategori WHERE aktif = true ORDER BY urutan ASC",
     )
     .fetch_all(&mut *tx)
     .await?;
+    let mut pohon_kategori = referensi_repo::ambil_pohon_kategori(&mut tx, None, None).await?;
+    let mut pohon_kategori_aktif: Vec<KategoriTreeDto> = pohon_kategori
+        .iter()
+        .filter(|k| k.aktif)
+        .map(|k| KategoriTreeDto {
+            id: k.id,
+            kode: k.kode.clone(),
+            nama: k.nama.clone(),
+            urutan: k.urutan,
+            aktif: k.aktif,
+            total_isu: k.total_isu,
+            sub_kategori: k.sub_kategori.iter().filter(|s| s.aktif).cloned().collect(),
+        })
+        .filter(|k| !k.sub_kategori.is_empty())
+        .collect();
     tx.commit().await?;
 
-    let mut guard = state.ssr_ref_cache.write().await;
-    *guard = Some(CachedSsrReferensi {
-        kategori_aktif: kategori_aktif.clone(),
-        wilayah_list: wilayah_list.clone(),
-        cached_at: std::time::Instant::now(),
-    });
+    if pohon_kategori_aktif.is_empty() {
+        let _ = crate::services::seeder::jalankan_seed(
+            &state.pool,
+            std::path::Path::new("seed/KATEGORI.xlsx"),
+        )
+        .await?;
+        let mut tx2 = begin_rls_tx(&state.pool, user.id, user.role.as_str()).await?;
+        wilayah_list = referensi_repo::ambil_daftar_wilayah(&mut tx2).await?;
+        kategori_aktif = sqlx::query_as::<_, KategoriRow>(
+            "SELECT id, kode, nama, urutan, aktif FROM public.ref_kategori WHERE aktif = true ORDER BY urutan ASC",
+        )
+        .fetch_all(&mut *tx2)
+        .await?;
+        pohon_kategori = referensi_repo::ambil_pohon_kategori(&mut tx2, None, None).await?;
+        pohon_kategori_aktif = pohon_kategori
+            .iter()
+            .filter(|k| k.aktif)
+            .map(|k| KategoriTreeDto {
+                id: k.id,
+                kode: k.kode.clone(),
+                nama: k.nama.clone(),
+                urutan: k.urutan,
+                aktif: k.aktif,
+                total_isu: k.total_isu,
+                sub_kategori: k.sub_kategori.iter().filter(|s| s.aktif).cloned().collect(),
+            })
+            .filter(|k| !k.sub_kategori.is_empty())
+            .collect();
+        tx2.commit().await?;
+    }
 
-    Ok((kategori_aktif, wilayah_list))
+    let jml_sub_aktif: usize = pohon_kategori_aktif.iter().map(|k| k.sub_kategori.len()).sum();
+    tracing::info!(
+        bidang_aktif = pohon_kategori_aktif.len(),
+        sub_topik_aktif = jml_sub_aktif,
+        wilayah = wilayah_list.len(),
+        "Cache referensi SSR dimuat"
+    );
+
+    let cached = CachedSsrReferensi {
+        kategori_aktif,
+        wilayah_list,
+        pohon_kategori,
+        pohon_kategori_aktif,
+        cached_at: std::time::Instant::now(),
+    };
+    let mut guard = state.ssr_ref_cache.write().await;
+    *guard = Some(cached.clone());
+
+    Ok(cached)
+}
+
+fn tempel_cookie_sesi(resp: &mut Response, refreshed: Option<&RefreshedSesi>, cookie_secure: bool) {
+    let Some(sesi) = refreshed else {
+        return;
+    };
+    let secure_attr = if cookie_secure { "; Secure" } else { "" };
+    let access_cookie = format!(
+        "sb_access_token={}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}{}",
+        sesi.access_token, sesi.max_age, secure_attr
+    );
+    if let Ok(hv) = HeaderValue::from_str(&access_cookie) {
+        resp.headers_mut().append(SET_COOKIE, hv);
+    }
+    if let Some(ref rt) = sesi.refresh_token {
+        if !rt.trim().is_empty() {
+            let rt_cookie = format!(
+                "sb_refresh_token={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000{}",
+                rt.trim(),
+                secure_attr
+            );
+            if let Ok(hv) = HeaderValue::from_str(&rt_cookie) {
+                resp.headers_mut().append(SET_COOKIE, hv);
+            }
+        }
+    }
 }
 
 fn render_dengan_csrf<T: Template>(
     tmpl: &T,
     csrf_token: &str,
     cookie_secure: bool,
+    refreshed: Option<&RefreshedSesi>,
 ) -> AppResult<Response> {
     let html = tmpl
         .render()
         .map_err(|e| AppError::Konfigurasi(format!("Gagal merender template SSR: {e}")))?;
     let mut resp = Html(html).into_response();
+    resp.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+    );
+    tempel_cookie_sesi(&mut resp, refreshed, cookie_secure);
     let secure_attr = if cookie_secure { "; Secure" } else { "" };
+    let max_age = refreshed.map(|r| r.max_age).unwrap_or(86400);
     let cookie_val = format!(
-        "csrf_token={csrf_token}; SameSite=Lax; Path=/; Max-Age=86400{secure_attr}"
+        "csrf_token={csrf_token}; SameSite=Lax; Path=/; Max-Age={max_age}{secure_attr}"
     );
     if let Ok(hv) = HeaderValue::from_str(&cookie_val) {
         resp.headers_mut().append(SET_COOKIE, hv);
@@ -244,8 +356,10 @@ pub async fn halaman_login(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    if coba_muat_user(&state, &headers).await.is_some() {
-        return Ok(Redirect::to("/").into_response());
+    if let Some((_, refreshed)) = coba_muat_user(&state, &headers).await {
+        let mut resp = Redirect::to("/").into_response();
+        tempel_cookie_sesi(&mut resp, refreshed.as_ref(), state.config.cookie_secure);
+        return Ok(resp);
     }
     let html = LoginTemplate
         .render()
@@ -257,14 +371,14 @@ pub async fn halaman_dashboard(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let Some(user) = coba_muat_user(&state, &headers).await else {
+    let Some((user, refreshed)) = coba_muat_user(&state, &headers).await else {
         return Ok(Redirect::to("/login").into_response());
     };
     let csrf = buat_csrf_token(user.id, &state.config.csrf_secret);
     let today = Utc::now().date_naive();
     let dari = today - Duration::days(29);
 
-    let (kategori_list, wilayah_list) = ambil_ssr_referensi_cached(&state, &user).await?;
+    let ssr_ref = ambil_ssr_referensi_cached(&state, &user).await?;
 
     let tmpl = DashboardTemplate {
         page_title: "Dashboard".into(),
@@ -276,10 +390,10 @@ pub async fn halaman_dashboard(
         is_admin: user.role == Peran::Admin,
         default_dari: dari.to_string(),
         default_sampai: today.to_string(),
-        wilayah_list,
-        kategori_list,
+        wilayah_list: ssr_ref.wilayah_list,
+        kategori_list: ssr_ref.kategori_aktif,
     };
-    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure)
+    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure, refreshed.as_ref())
 }
 
 fn bangun_next_query(
@@ -357,16 +471,45 @@ pub async fn halaman_isu(
     headers: HeaderMap,
     Query(filter): Query<FilterIsuQuery>,
 ) -> AppResult<Response> {
-    let Some(user) = coba_muat_user(&state, &headers).await else {
+    let Some((user, refreshed)) = coba_muat_user(&state, &headers).await else {
         return Ok(Redirect::to("/login").into_response());
     };
     let csrf = buat_csrf_token(user.id, &state.config.csrf_secret);
     let today = Utc::now().date_naive();
 
-    let (_, wilayah_list) = ambil_ssr_referensi_cached(&state, &user).await?;
+    let ssr_ref = ambil_ssr_referensi_cached(&state, &user).await?;
     let mut tx = begin_rls_tx(&state.pool, user.id, user.role.as_str()).await?;
     let list = isu_repo::list_isu_keyset(&mut tx, &filter).await?;
     tx.commit().await?;
+
+    let pohon_kategori_json = serde_json::to_string(&ssr_ref.pohon_kategori)
+        .unwrap_or_else(|_| "[]".into())
+        .replace("</", "<\\/");
+    let pohon_kategori_aktif_json = serde_json::to_string(&ssr_ref.pohon_kategori_aktif)
+        .unwrap_or_else(|_| "[]".into())
+        .replace("</", "<\\/");
+
+    let mut topik_semua_list: Vec<String> = Vec::new();
+    let mut sub_topik_semua_list: Vec<SubKategoriDto> = Vec::new();
+    for k in &ssr_ref.pohon_kategori {
+        for s in &k.sub_kategori {
+            if !s.topik.is_empty() && !topik_semua_list.contains(&s.topik) {
+                topik_semua_list.push(s.topik.clone());
+            }
+            sub_topik_semua_list.push(s.clone());
+        }
+    }
+
+    let mut topik_aktif_list: Vec<String> = Vec::new();
+    let mut sub_topik_aktif_list: Vec<SubKategoriDto> = Vec::new();
+    for k in &ssr_ref.pohon_kategori_aktif {
+        for s in &k.sub_kategori {
+            if !s.topik.is_empty() && !topik_aktif_list.contains(&s.topik) {
+                topik_aktif_list.push(s.topik.clone());
+            }
+            sub_topik_aktif_list.push(s.clone());
+        }
+    }
 
     let can_edit_isu = matches!(user.role, Peran::Admin | Peran::Analis);
     let next_query = bangun_next_query(&filter, list.next_cursor_tanggal, list.next_cursor_no);
@@ -388,7 +531,15 @@ pub async fn halaman_isu(
         can_edit_isu,
         is_admin: user.role == Peran::Admin,
         default_sampai: today.to_string(),
-        wilayah_list,
+        wilayah_list: ssr_ref.wilayah_list,
+        pohon_kategori: ssr_ref.pohon_kategori,
+        pohon_kategori_aktif: ssr_ref.pohon_kategori_aktif,
+        topik_semua_list,
+        topik_aktif_list,
+        sub_topik_semua_list,
+        sub_topik_aktif_list,
+        pohon_kategori_json,
+        pohon_kategori_aktif_json,
         q_dari: filter.dari.map(|d| d.to_string()).unwrap_or_default(),
         q_sampai: filter.sampai.map(|d| d.to_string()).unwrap_or_default(),
         q_wilayah_id: filter.wilayah_id.unwrap_or(0),
@@ -397,14 +548,14 @@ pub async fn halaman_isu(
         q_keyword: filter.q.unwrap_or_default(),
         initial_rows_html: rows_html,
     };
-    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure)
+    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure, refreshed.as_ref())
 }
 
 pub async fn halaman_import(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let Some(user) = coba_muat_user(&state, &headers).await else {
+    let Some((user, refreshed)) = coba_muat_user(&state, &headers).await else {
         return Ok(Redirect::to("/login").into_response());
     };
     if !matches!(user.role, Peran::Admin | Peran::Analis) {
@@ -423,14 +574,14 @@ pub async fn halaman_import(
         is_admin: user.role == Peran::Admin,
         max_upload_mb: state.config.max_upload_mb,
     };
-    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure)
+    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure, refreshed.as_ref())
 }
 
 pub async fn halaman_kategori_admin(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let Some(user) = coba_muat_user(&state, &headers).await else {
+    let Some((user, refreshed)) = coba_muat_user(&state, &headers).await else {
         return Ok(Redirect::to("/login").into_response());
     };
     if user.role != Peran::Admin {
@@ -448,18 +599,18 @@ pub async fn halaman_kategori_admin(
         can_edit_isu: true,
         is_admin: true,
     };
-    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure)
+    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure, refreshed.as_ref())
 }
 
 pub async fn halaman_peringatan(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let Some(user) = coba_muat_user(&state, &headers).await else {
+    let Some((user, refreshed)) = coba_muat_user(&state, &headers).await else {
         return Ok(Redirect::to("/login").into_response());
     };
     let csrf = buat_csrf_token(user.id, &state.config.csrf_secret);
-    let (_, wilayah_list) = ambil_ssr_referensi_cached(&state, &user).await?;
+    let ssr_ref = ambil_ssr_referensi_cached(&state, &user).await?;
 
     let tmpl = PeringatanPageTemplate {
         page_title: "Pusat Peringatan".into(),
@@ -470,9 +621,9 @@ pub async fn halaman_peringatan(
         can_edit_isu: matches!(user.role, Peran::Admin | Peran::Analis),
         is_admin: user.role == Peran::Admin,
         can_tindak_lanjut: matches!(user.role, Peran::Admin | Peran::Pimpinan),
-        wilayah_list,
+        wilayah_list: ssr_ref.wilayah_list,
     };
-    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure)
+    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure, refreshed.as_ref())
 }
 
 pub async fn halaman_ringkasan_cetak(
@@ -480,7 +631,7 @@ pub async fn halaman_ringkasan_cetak(
     headers: HeaderMap,
     Query(q): Query<TanggalOptQuery>,
 ) -> AppResult<Response> {
-    let Some(user) = coba_muat_user(&state, &headers).await else {
+    let Some((user, refreshed)) = coba_muat_user(&state, &headers).await else {
         return Ok(Redirect::to("/login").into_response());
     };
     let csrf = buat_csrf_token(user.id, &state.config.csrf_secret);
@@ -500,14 +651,14 @@ pub async fn halaman_ringkasan_cetak(
         is_admin: user.role == Peran::Admin,
         ringkasan,
     };
-    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure)
+    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure, refreshed.as_ref())
 }
 
 pub async fn halaman_aturan_admin(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let Some(user) = coba_muat_user(&state, &headers).await else {
+    let Some((user, refreshed)) = coba_muat_user(&state, &headers).await else {
         return Ok(Redirect::to("/login").into_response());
     };
     if user.role != Peran::Admin {
@@ -525,5 +676,5 @@ pub async fn halaman_aturan_admin(
         can_edit_isu: true,
         is_admin: true,
     };
-    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure)
+    render_dengan_csrf(&tmpl, &csrf, state.config.cookie_secure, refreshed.as_ref())
 }

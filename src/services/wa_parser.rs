@@ -381,12 +381,13 @@ const KATA_KUNCI_SUB_TOPIK: &[(&str, &[&str])] = &[
     ("HK10", &["hankam", "pertahanan", "keamanan nasional", "alutsista", "militerisasi", "objek vital", "siber pertahanan"]),
 ];
 
-/// Memuat data referensi aktif dan mem-parsing 1 atau beberapa laporan Laphar / WA.
-pub async fn parse_pesan_wa(
+/// Memuat data referensi aktif dan mem-parsing 1 atau beberapa laporan Laphar / WA,
+/// sekaligus mengembalikan daftar pohon kategori aktif untuk sinkronisasi dropdown UI.
+pub async fn parse_pesan_wa_lengkap(
     pool: &PgPool,
     user: &CurrentUser,
     teks: &str,
-) -> AppResult<Vec<HasilParseWaItemDto>> {
+) -> AppResult<(Vec<HasilParseWaItemDto>, Vec<KategoriTreeDto>)> {
     if normalisasi_spasi(teks).is_empty() {
         return Err(AppError::Validasi(
             "Teks laporan WhatsApp / Laphar tidak boleh kosong".into(),
@@ -394,9 +395,22 @@ pub async fn parse_pesan_wa(
     }
 
     let mut tx = begin_rls_tx(pool, user.id, user.role.as_str()).await?;
-    let pohon_kategori = ambil_pohon_kategori(&mut tx, None, Some("aktif")).await?;
-    let wilayah = ambil_daftar_wilayah(&mut tx).await?;
+    let mut pohon_kategori = ambil_pohon_kategori(&mut tx, None, Some("aktif")).await?;
+    let mut wilayah = ambil_daftar_wilayah(&mut tx).await?;
 
+    if pohon_kategori.is_empty() {
+        tx.rollback().await?;
+        let _ = crate::services::seeder::jalankan_seed(
+            pool,
+            std::path::Path::new("seed/KATEGORI.xlsx"),
+        )
+        .await?;
+        tx = begin_rls_tx(pool, user.id, user.role.as_str()).await?;
+        pohon_kategori = ambil_pohon_kategori(&mut tx, None, Some("aktif")).await?;
+        wilayah = ambil_daftar_wilayah(&mut tx).await?;
+    }
+
+    let pohon_untuk_ui = pohon_kategori.clone();
     let referensi = ReferensiWaParser {
         pohon_kategori,
         wilayah,
@@ -438,6 +452,16 @@ pub async fn parse_pesan_wa(
     }
 
     tx.commit().await?;
+    Ok((items, pohon_untuk_ui))
+}
+
+/// Memuat data referensi aktif dan mem-parsing 1 atau beberapa laporan Laphar / WA.
+pub async fn parse_pesan_wa(
+    pool: &PgPool,
+    user: &CurrentUser,
+    teks: &str,
+) -> AppResult<Vec<HasilParseWaItemDto>> {
+    let (items, _) = parse_pesan_wa_lengkap(pool, user, teks).await?;
     Ok(items)
 }
 

@@ -131,7 +131,7 @@ a:hover { text-decoration: underline; }
   gap: 0.65rem;
   align-items: flex-end;
 }
-.form-group { display: flex; flex-direction: column; gap: 0.25rem; }
+.form-group { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
 .form-group label { font-size: 12px; font-weight: 600; color: var(--muted); }
 input[type="text"], input[type="email"], input[type="password"], input[type="number"],
 input[type="date"], select, textarea {
@@ -207,6 +207,12 @@ tr:hover td { background: #fafcff; }
   overflow-y: auto;
   padding: 1.25rem;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+}
+.modal-box select,
+.modal-box input,
+.modal-box textarea {
+  width: 100%;
+  min-width: 0;
 }
 
 .progress-track {
